@@ -64,7 +64,8 @@ finish-args:
   # rather than to this application: pactl (per-application volume, mute, the
   # default device, the soundboard sink), playerctl (transport and what is
   # playing), ydotool (keyboard shortcuts), avahi-browse (finding Key Lights),
-  # nvidia-smi (GPU load) and pgrep (whether an application is running).
+  # nvidia-smi (GPU load), pgrep (whether an application is running), and the
+  # host Steam/Flatpak client plus local library metadata for Steam game keys.
   #
   # None is in the sandbox and bundling them would not help: ydotool needs
   # /dev/uinput, pactl needs the host's own PulseAudio session, avahi-browse

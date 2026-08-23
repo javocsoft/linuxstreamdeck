@@ -1363,7 +1363,8 @@ class EmptyChoiceSourceTests(unittest.TestCase):
 
     def test_a_source_that_could_not_be_asked_stays_typable(self) -> None:
         for source in ("ha_entities", "key_lights", "audio_apps",
-                       "audio_devices", "network_interfaces"):
+                       "audio_devices", "network_interfaces", "steam_games",
+                       "steam_recent_games"):
             with self.subTest(source=source):
                 self.assertFalse(self.editor._choices_known(source))
 
@@ -1398,3 +1399,18 @@ class EmptyChoiceSourceTests(unittest.TestCase):
         )
 
         self.assertIsInstance(widget, Gtk.Entry)
+
+    def test_a_stored_appid_stays_typable_when_no_steam_list_exists(self) -> None:
+        from unittest.mock import patch
+
+        from gi.repository import Gtk
+
+        from linuxstreamdeck.core.actions import Param
+
+        with patch.object(self.editor, "_fetch_choices", return_value=[]):
+            widget = self.editor._param_widget(
+                Param("appid", "Game", choices_source="steam_games"), "100"
+            )
+
+        self.assertIsInstance(widget, Gtk.Entry)
+        self.assertEqual(widget.get_text(), "100")

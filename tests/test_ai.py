@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from linuxstreamdeck import basic_actions as _basic_actions  # noqa: F401
 from linuxstreamdeck.ai.service import (
@@ -351,12 +353,24 @@ class AIServiceTests(unittest.TestCase):
         self.assertEqual(generated.key.params["volume"], 40)
 
     def test_context_is_bounded_and_contains_no_credentials(self) -> None:
+        from linuxstreamdeck.core import steam
+
         config = Config()
-        context = collect_generation_context(config, FakeOBS())
+        game = steam.SteamGame(
+            "100", "Local Game", 50, Path("/games"), steam.CLIENT_NATIVE
+        )
+        with (
+            patch.object(steam, "installed_games", return_value=(game,)),
+            patch.object(steam, "recent_games", return_value=(game,)),
+        ):
+            context = collect_generation_context(config, FakeOBS())
         self.assertEqual(context["scenes"], ["Starting Soon", "Live"])
         self.assertEqual(context["inputs"], ["Mic/Aux"])
         self.assertEqual(context["sources_by_scene"]["Live"], ["Live Camera"])
         self.assertEqual(context["current_scene"], "Live")
+        self.assertEqual(context["steam_games"], ["100"])
+        self.assertEqual(context["steam_recent_games"], ["100"])
+        self.assertEqual(context["steam_game_names"], {"100": "Local Game"})
         self.assertNotIn("obs", context)
         self.assertNotIn("password", json.dumps(context).lower())
 
@@ -379,12 +393,19 @@ class AIServiceTests(unittest.TestCase):
                 "scenes": ["Live"],
                 "password": "must-not-leave-the-computer",
                 "unknown_names": ["private"],
+                "steam_games": ["100", "not-an-appid"],
+                "steam_game_names": {
+                    "100": "Local Game",
+                    "not-an-appid": "must-not-leave-either",
+                },
             },
         )
 
         payload = json.dumps(http.calls[0][2])
         self.assertNotIn("must-not-leave-the-computer", payload)
         self.assertNotIn("private", payload)
+        self.assertNotIn("must-not-leave-either", payload)
+        self.assertIn("Local Game", payload)
 
     def test_ai_settings_round_trip_without_api_keys(self) -> None:
         config = Config()
@@ -591,7 +612,7 @@ class AIDialogLayoutTests(unittest.TestCase):
         )
         subtitle = dialog.settings.get_subtitle()
         self.assertIn("API key saved", subtitle)
-        self.assertIn("OBS context on", subtitle)
+        self.assertIn("Context on", subtitle)
         self.assertIn("billed", subtitle)
 
     def test_the_summary_says_when_a_key_is_still_needed(self) -> None:
@@ -604,7 +625,7 @@ class AIDialogLayoutTests(unittest.TestCase):
 
         dialog.include_context.set_active(False)
 
-        self.assertIn("OBS context off", dialog.settings.get_subtitle())
+        self.assertIn("Context off", dialog.settings.get_subtitle())
 
     def test_the_opening_state_is_decided_only_once(self) -> None:
         """Folding the settings away mid-session is what feels like drift."""

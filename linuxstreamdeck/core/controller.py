@@ -2404,7 +2404,15 @@ class DeckController:
         home_blocked = action.requires_home_assistant(params) and not (
             self.home_assistant is not None and self.home_assistant.configured()
         )
-        return obs_blocked or twitch_blocked or home_blocked
+        try:
+            local_blocked = action.is_available(params) is False
+        except Exception:
+            # A transient discovery error must not claim that a local action
+            # cannot work.  Pressing it still gives the normal actionable
+            # error, while a false unavailable state could persist unnoticed.
+            log.debug("Could not check availability of %s", action.id, exc_info=True)
+            local_blocked = False
+        return obs_blocked or twitch_blocked or home_blocked or local_blocked
 
     def _twitch_linked(self) -> bool:
         return bool(self.twitch is not None and self.twitch.linked)
@@ -2535,6 +2543,13 @@ class DeckController:
         # user set explicitly is shown (without it the icon stays centered; the
         # action name is not used, which used to push the icon upwards).
         icon = kc.icon or (action.icon_for(kc.params) if action else "")
+        label = fb.get("label") or kc.label
+        if not label and action is not None:
+            try:
+                label = action.label_for(kc.params)
+            except Exception:
+                log.debug("label of %s failed", kc.action, exc_info=True)
+                label = ""
         busy, phase = self._busy_state(index)
         pulse = bool(fb.get("pulse", False))
         return {
@@ -2546,7 +2561,7 @@ class DeckController:
             # and so is drawn huge or unreadably small depending on its length.
             # The fallback is what makes a media key show its own name again
             # the moment nothing is playing.
-            "label": fb.get("label") or kc.label,
+            "label": label,
             "icon_path": icon,
             "bg": fb.get("color") or kc.bg_color,
             "active": fb.get("active", False),

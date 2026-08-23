@@ -285,12 +285,22 @@ press it on air. A category set before this existed is left alone.
 | **Monitor** | **System monitor**: CPU, memory, GPU, CPU/GPU temperature, network throughput or free disk space, live on the key |
 | **Lights** | **Light on/off**, **Light brightness** and **Light temperature** for Elgato Key Lights on your network |
 | **Home Assistant** | **Switch or run** any entity, scene or script · **Show a value** live on the key |
+| **Steam** | **Launch an installed game** · resume the last one played · choose from recent games · open a game's Library details · open Library, Store, Downloads, Friends, Settings or Big Picture |
 | **Navigation** | Next page · previous page · go to page · **Page indicator** · **Change profile** |
 
 Media control goes through **MPRIS** (`playerctl`) and the session mixer
 (`wpctl` or `pactl`), so it works the same on Wayland and X11 without simulating
 media keys. **Open application** can also close the app on a long press, and
 shows a lit key while it is running.
+
+Steam needs no account connection or API key. LinuxStreamDeck reads Steam's
+registered libraries and installed-game manifests locally, whether Steam is a
+native package, Flatpak or Snap, and stores only the selected **AppID** in the
+key. That lets the same exported configuration resolve the game on another
+computer. A game key inherits its name and its real cover from Steam's local
+artwork cache; a custom label or icon still wins. Shared runtimes such as Proton
+and Steamworks Redistributables are kept out of the picker, and a missing game
+or Steam client fades the affected key instead of looking ready.
 
 Turn on **Show what is playing** and a media key becomes a now-playing key:
 the album art fills it with the artist over the top, and a border marks it
@@ -527,7 +537,9 @@ whose keys you want. The build script prints both reminders when it finishes.
 Several features run a program that belongs to the desktop rather than to this
 application — `pactl` for per-application audio and the soundboard, `playerctl`
 for media transport and what is playing, `ydotool` for keyboard shortcuts,
-`avahi-browse` to find Key Lights. None of those exists inside a sandbox.
+`avahi-browse` to find Key Lights, and the host Steam/Flatpak commands plus its
+library metadata for Steam game keys. None of those exists or is fully visible
+inside a sandbox.
 
 The manifest therefore asks for `--talk-name=org.freedesktop.Flatpak`, which
 lets the application run them on the host through `flatpak-spawn`. **That is a
@@ -1061,7 +1073,7 @@ provider; it is not included with LinuxStreamDeck.
 The dialog opens on whichever part you still need. The first time, the provider
 settings are open and waiting for an API key. Once one is stored they fold into a
 single row that states what will be used — *Claude · claude-haiku-4-5 · API key
-saved · OBS context on* — so the description field is the first thing you see and
+saved · Context on* — so the description field is the first thing you see and
 the first thing focused. Click that row whenever you want the settings back.
 **Generate proposal** is pinned to the bottom of the dialog and is always
 visible.
@@ -1073,9 +1085,9 @@ read-only mask and uses the saved secret, never the mask itself. Choose **Replac
 saved API key** to enter another key, **Use saved API key** to return to the stored
 one, or **Forget saved API key** to remove it.
 
-The optional context switch sends only a bounded set of OBS and page names to help
-the provider choose existing values; it never sends passwords, commands, or the
-full configuration.
+The optional context switch sends only a bounded set of OBS names, page names,
+and installed Steam game names and AppIDs to help the provider choose existing
+values; it never sends passwords, commands, or the full configuration.
 
 AI-assisted creation cannot propose **Run Command** (`sys.command`), **Raw OBS
 Request** (`obs.raw`) or **Web request** (`web.request`), because each can reach
@@ -1148,6 +1160,7 @@ linuxstreamdeck/
 ├── games/         # shared runtime plus eight pure game engines and renderers
 ├── obs/           # obs-websocket v5 client + full catalogue of OBS actions
 ├── twitch/        # device-code authorization, Helix client and Twitch actions
+├── steam_actions.py # local installed-game, recent-game and Steam navigation actions
 ├── ui/            # GTK4/Libadwaita: window, editor, AI, OBS/Twitch/deck settings
 └── assets/        # icons plus one self-contained asset folder per built-in game
 data/udev/         # udev rule for device access

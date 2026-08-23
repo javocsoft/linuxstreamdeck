@@ -70,8 +70,13 @@ _CONTEXT_LIST_FIELDS = {
     "scene_collections",
     "profiles",
     "hotkeys",
+    "steam_games",
+    "steam_recent_games",
 }
 _CONTEXT_TEXT_FIELDS = {"current_scene"}
+_CONTEXT_MAP_FIELDS = {"steam_game_names"}
+_STEAM_CONTEXT_LIST_FIELDS = {"steam_games", "steam_recent_games"}
+_STEAM_APPID_RE = re.compile(r"^[1-9][0-9]{0,9}$")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _DURATION_RE = re.compile(
@@ -344,6 +349,29 @@ def collect_generation_context(config: Config, obs) -> dict[str, Any]:
     context: dict[str, Any] = {
         "pages": _bounded_names(page.name for page in config.pages),
     }
+    # Steam is local context, just like page names.  Keep identifiers separate
+    # from their labels: action validation needs exact AppIDs, while the model
+    # needs a human name to choose the right one from a request.
+    try:
+        from ..core import steam
+
+        recent = list(steam.recent_games()[:steam.RECENT_GAME_LIMIT])
+        games = list(recent)
+        seen = {game.appid for game in games}
+        for game in steam.installed_games():
+            if game.appid not in seen:
+                seen.add(game.appid)
+                games.append(game)
+        games = games[:MAX_CONTEXT_ITEMS]
+        context["steam_games"] = [game.appid for game in games]
+        context["steam_recent_games"] = [game.appid for game in recent]
+        context["steam_game_names"] = {
+            game.appid: game.name for game in games
+        }
+    except Exception:
+        context["steam_games"] = []
+        context["steam_recent_games"] = []
+        context["steam_game_names"] = {}
     if not obs.connected:
         return context
 
@@ -758,6 +786,14 @@ def _plain_string(value: Any, name: str, maximum: int) -> str:
 
 def _normalize_context(context: dict[str, Any]) -> dict[str, Any]:
     normalized: dict[str, Any] = {}
+    raw_steam = context.get("steam_games", ())
+    allowed_steam_appids: set[str] = set()
+    if isinstance(raw_steam, (list, tuple)):
+        allowed_steam_appids = {
+            item
+            for item in _bounded_names(raw_steam)
+            if _STEAM_APPID_RE.fullmatch(item)
+        }
     for name, value in context.items():
         if name == "sources_by_scene" and isinstance(value, dict):
             normalized[name] = {
@@ -767,7 +803,18 @@ def _normalize_context(context: dict[str, Any]) -> dict[str, Any]:
                 and isinstance(items, (list, tuple))
             }
         elif name in _CONTEXT_LIST_FIELDS and isinstance(value, (list, tuple)):
-            normalized[name] = _bounded_names(value)
+            names = _bounded_names(value)
+            if name in _STEAM_CONTEXT_LIST_FIELDS:
+                names = [item for item in names if _STEAM_APPID_RE.fullmatch(item)]
+            normalized[name] = names
+        elif name in _CONTEXT_MAP_FIELDS and isinstance(value, dict):
+            normalized[name] = {
+                key: label
+                for raw_key, raw_label in list(value.items())[:MAX_CONTEXT_ITEMS]
+                if (key := _bounded_name(raw_key))
+                and key in allowed_steam_appids
+                and (label := _bounded_name(raw_label))
+            }
         elif name in _CONTEXT_TEXT_FIELDS and isinstance(value, str):
             text = _bounded_name(value)
             if text:

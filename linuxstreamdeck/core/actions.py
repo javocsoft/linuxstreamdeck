@@ -51,8 +51,9 @@ class Param:
     #   scenes | inputs | media_inputs | transitions | scene_collections
     #   profiles | sources_in_scene | audio_sources_in_scene
     #   filters_of_source | text_inputs | browser_inputs | hotkeys
-    #   pages | deck_profiles | applications
-    # The last three are LOCAL_CHOICE_SOURCES: they fill without OBS.
+    #   pages | deck_profiles | applications | steam_games
+    #   steam_recent_games
+    # The last five are LOCAL_CHOICE_SOURCES: they fill without OBS.
     choices_source: str = ""
     # A list too large to offer as a dropdown, searched live as the value is
     # typed:  twitch_categories
@@ -229,6 +230,26 @@ class Action:
         override for the one that has to look.
         """
         return self.default_icon
+
+    def label_for(self, params: dict) -> str:
+        """A label inherited when the user did not enter one explicitly.
+
+        Most actions deliberately answer empty: their name describes what the
+        press does, not what belongs on a key.  Actions backed by a local item
+        can do better, such as showing a selected Steam game's current name
+        while keeping only its stable AppID in configuration.
+        """
+        return ""
+
+    def is_available(self, params: dict) -> bool:
+        """Whether the action has a usable local target right now.
+
+        Service-backed availability stays in ``requires_*``.  This hook covers
+        local integrations whose software or selected item may be absent after
+        importing a portable configuration.  Only an explicit False fades the
+        key; callers treat an exception as unknown and leave it enabled.
+        """
+        return True
 
     def requires_home_assistant(self, params: dict) -> bool:
         """Whether this key can do anything without a Home Assistant server.

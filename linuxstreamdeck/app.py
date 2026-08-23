@@ -43,6 +43,7 @@ from .twitch.eventsub import EventSubSession  # noqa: E402
 from . import basic_actions  # noqa: E402,F401
 from . import ha_actions as _ha_actions  # noqa: E402,F401
 from . import light_actions as _light_actions  # noqa: E402,F401
+from . import steam_actions as _steam_actions  # noqa: E402,F401
 from . import system_stats as _system_stats  # noqa: E402,F401
 from . import web_actions as _web_actions  # noqa: E402,F401
 from .obs import actions as _obs_actions  # noqa: E402,F401

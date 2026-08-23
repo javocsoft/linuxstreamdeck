@@ -246,12 +246,25 @@ def _key_image(kc: KeyConfig | None) -> Image.Image:
         )
     return renderer.compose(
         size=(KEY_PX, KEY_PX),
-        label=kc.label,
+        label=kc.label or _default_label(kc),
         icon_path=kc.icon or _default_icon(kc),
         bg=kc.bg_color,
         font_size=kc.font_size,
         text_color=kc.text_color,
     )
+
+
+def _default_label(kc: KeyConfig) -> str:
+    """The same inherited label a single key uses on the live deck."""
+    if kc.kind in (KIND_FOLDER, KIND_MULTI, KIND_PRESS, KIND_RANDOM, KIND_TOGGLE):
+        return ""
+    action = action_registry.get(kc.action)
+    if action is None:
+        return ""
+    try:
+        return action.label_for(kc.params)
+    except Exception:
+        return ""
 
 
 def _default_icon(kc: KeyConfig) -> str:

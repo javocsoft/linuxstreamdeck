@@ -58,6 +58,7 @@ def catalogue() -> dict:
     from linuxstreamdeck import basic_actions  # noqa: F401
     from linuxstreamdeck import ha_actions  # noqa: F401
     from linuxstreamdeck import light_actions  # noqa: F401
+    from linuxstreamdeck import steam_actions  # noqa: F401
     from linuxstreamdeck import system_stats  # noqa: F401
     from linuxstreamdeck import web_actions  # noqa: F401
     from linuxstreamdeck.obs import actions as _obs  # noqa: F401

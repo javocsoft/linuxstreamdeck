@@ -181,7 +181,7 @@ Two things about it are load-bearing:
   GNOME SDK has no libusb, so leaving it out fails the build outright — which
   is the good failure; the silent one is worse.
 - **`--talk-name=org.freedesktop.Flatpak` is a deliberate hole.** See
-  `core/host.py`: nine features run a host program, and an application that can
+  `core/host.py`: system integrations run host programs, and an application that can
   spawn host processes is not meaningfully confined. Removing that line leaves
   a confined Flatpak in which those keys report what is missing, exactly as on
   a machine without the tools, and everything network-based is unaffected.
@@ -228,6 +228,7 @@ linuxstreamdeck/
 ├── basic_actions.py   System actions (clocks, audio, counter, mixer) plus page navigation.
 ├── web_actions.py     One generic HTTP endpoint action, with an optional value on the key.
 ├── light_actions.py   Elgato Key Light power, brightness and colour temperature.
+├── steam_actions.py   Installed/recent game launch and Steam navigation actions.
 ├── system_stats.py    A live machine measurement on a key: CPU, RAM, GPU, temps, network.
 ├── ha_actions.py      Home Assistant: switch or run an entity, and show what it reports.
 ├── ai/
@@ -261,6 +262,7 @@ linuxstreamdeck/
 │   ├── audio.py       Blocking local playback via GStreamer playbin; shutdown-aware.
 │   ├── autostart.py   XDG autostart entry: read/write/remove, hidden-start flag.
 │   ├── apps.py        Desktop applications: list, resolve, launch, find and close.
+│   ├── steam.py       Local libraries/manifests/artwork plus native/Flatpak Steam launch.
 │   ├── media.py       MPRIS transport (playerctl) and session volume (wpctl/pactl).
 │   ├── mixer.py       Per-application volume, mic mute and the default device (pactl).
 │   ├── soundboard.py  A null sink plus its monitor, so a sound key reaches the stream.
@@ -765,13 +767,14 @@ Actions are declarative and self-registering:
   `profiles`, `sources_in_scene`, `audio_sources_in_scene`, `filters_of_source`,
   `text_inputs`, `browser_inputs`, `hotkeys`, `pages`,
   `deck_profiles`, `applications`, `audio_apps`, `audio_devices`, `key_lights`,
-  `network_interfaces`, `ha_entities`). The last eight are the
+  `network_interfaces`, `ha_entities`, `steam_games`, `steam_recent_games`).
+  The last ten are the
   `LOCAL_CHOICE_SOURCES` and must stay **above** the `obs.connected`
   guard in `_fetch_choices`, so they still fill when OBS is not running. Note
   that `profiles` means OBS profiles; LinuxStreamDeck's own are `deck_profiles`.
   Not every local source is final when it comes back empty: `pages`,
   `deck_profiles` and `applications` are `SETTLED_CHOICE_SOURCES`, whose empty
-  answer really means "nothing to pick". The other five can answer empty for a
+  answer really means "nothing to pick". The other seven can answer empty for a
   different reason entirely — no mixer installed, no avahi, no Home Assistant
   configured yet, nothing playing audio — so `_choices_known()` leaves those as
   a plain text field instead of a dropdown with no way out. Conflating the two
@@ -807,8 +810,9 @@ Actions are declarative and self-registering:
   `param.choices` rather than against the labels.
   A **dynamic** list goes through `_display_options()`, which
   returns the labels plus a `display -> value` map. Both fill the same
-  `_value_map` on the widget, which `_widget_value()` consults. `hotkeys` is the
-  one source that uses it, because `GetHotkeyList` only returns identifiers such as
+  `_value_map` on the widget, which `_widget_value()` consults. `hotkeys` and
+  the two Steam lists use it because their protocol identifiers and AppIDs are
+  not useful labels. `GetHotkeyList` only returns identifiers such as
   `OBSBasic.StartStreaming` and `TriggerHotkeyByName` needs exactly that string
   back. `hotkey_display_name()` in `obs/client.py` derives the readable text, and
   `get_hotkeys()` removes the duplicates OBS emits once per source. The map is
@@ -816,6 +820,12 @@ Actions are declarative and self-registering:
 - `execute(ctx, params)` performs the action; `feedback(ctx, params)` may return
   any of `active`, `color`, `badge` and `display` for live key state. `display`
   replaces the icon with fitted, centered text.
+- Override `label_for(params)` when a selected local item can supply a useful
+  label and the user's own label should still take priority. Override
+  `is_available(params)` when a local program or selected item may be absent;
+  an explicit `False` participates in the same all-actions-blocked fade as a
+  missing service, while an exception remains unknown rather than disabling a
+  potentially working key.
 - `ActionContext.key` identifies the executing `(profile, page, key)` when
   available. Use `ctx.for_key(key)` to derive a context with that identity while
   preserving its cancellation controls.
@@ -846,6 +856,45 @@ Actions are declarative and self-registering:
   `icon_for`, so a key can never preview one picture and draw another. Same
   shape as `requires_obs(params)`: an attribute for the simple case, a method
   for the one that has to look. Registration happens on import (`app.py` imports the catalogues).
+
+### Steam discovery and actions
+
+`core/steam.py` is deliberately local and credential-free. It reads each known
+native, Flatpak and Snap Steam root, follows only paths registered in
+`libraryfolders.vdf`, and parses `appmanifest_*.acf`; it never scans arbitrary
+mounts and never asks for a Steam Web API key, account or public profile. The
+small KeyValues parser accepts nested quoted fields, comments and Valve's quote
+and backslash escapes. File size and host-command time limits bound malformed or
+unavailable metadata. Proton, Steam Linux Runtime, Steamworks redistributables
+and the two anti-cheat runtimes are filtered by their explicit component names;
+unknown manifests remain visible rather than being guessed away.
+
+A configured key stores only the numeric AppID. `steam_games` and
+`steam_recent_games` turn that stable value into a friendly name in the editor,
+preserve an imported unknown value as editable text, and resolve the current
+installation again on the destination computer. Recent means a positive
+`LastPlayed`, newest first, and the picker is bounded to fifty. Discovery has a
+short locked cache because `icon_for()`, `label_for()` and `is_available()` can
+all be reached during one repaint.
+
+Artwork comes only from Steam's local `appcache/librarycache`: a portrait cover
+is fitted over a dark blurred square and atomically cached below the
+LinuxStreamDeck user cache. Pillow decoding/composition stays under the shared
+`RENDER_LOCK`, but host reads and cache writes do not hold it. No copyrighted
+game art is bundled in this
+repository. A custom key icon and label still win; otherwise the cover and the
+manifest's current game name are inherited dynamically on the live key, the
+printable layout sheet and the Stream Deck + strip.
+
+The five actions in `steam_actions.py` are `steam.game.launch`,
+`steam.game.resume`, `steam.open`, `steam.game.details` and
+`steam.game.recent`. URI parts are selected internally and AppIDs are numeric,
+so none of them invokes a shell or accepts an arbitrary URI. The installation
+that owns a manifest chooses native versus `flatpak run`; if it disappeared,
+the other installed client is a safe fallback. A per-URI two-second cooldown
+turns a double press into one launch. In the LinuxStreamDeck Flatpak, bounded
+`cat`/`find` and the client command go through `flatpak-spawn --host`, using the
+existing deliberate host permission rather than adding another sandbox hole.
 
 ### Countdown timer and stopwatch
 
@@ -1185,8 +1234,9 @@ never sent to OBS, and the actions still target the input globally, so keys
 saved before it existed keep working untouched.
 
 The optional generation context is an explicit user opt-in. It contains only
-bounded OBS and page names collected by `collect_generation_context()`; never
-send passwords, commands, the full configuration, or other secrets. The action
+bounded OBS names, page names, and installed Steam game names/AppIDs collected
+by `collect_generation_context()`; never send passwords, commands, the full
+configuration, or other secrets. The action
 catalogue exposed to a provider always excludes `sys.command`, `obs.raw` and
 `web.request`.
 
@@ -2344,10 +2394,11 @@ overrides it, since free disk space and system CPU come from the kernel.
 rather than on each class, so an action added later cannot forget it.
 `DeckController._unavailable()` fades a key only when **every** action of it is
 blocked — by a missing OBS connection or, since `_action_blocked()` also checks
-Twitch and Home Assistant (see **The unavailable fade covers three services**
-below), by either of those: one that mixes an OBS action with a local one still
-does half its job, and an unregistered action is unknowable, so neither is
-faded. `compose(unavailable=True)` blends the finished key toward black last, so
+Twitch, Home Assistant and `Action.is_available()` (see **The unavailable fade
+covers services and local targets** below), by any of those: one that mixes a
+blocked action with a working local one still does half its job, and an
+unregistered action is unknowable, so neither is faded.
+`compose(unavailable=True)` blends the finished key toward black last, so
 nothing on it can escape the fade and look usable. The keys come back on
 `obs.state`, which the client emits on connect and disconnect alike.
 
@@ -2955,7 +3006,7 @@ in the detail, as every check here does: they establish that something is set,
 never that it is the right thing for today. Left on yesterday's game is the
 classic mistake and it is not decidable from here.
 
-### The unavailable fade covers three services
+### The unavailable fade covers services and local targets
 
 `DeckController._unavailable()` replaced `_needs_obs()`. The documented rule is
 unchanged — a key fades only when **every** one of its actions is blocked, and
@@ -2964,7 +3015,8 @@ is now asked per action rather than per connection, because a single key can
 mix them. `_action_blocked()` combines `Action.requires_obs(params)` against
 the OBS connection, `Action.requires_twitch(params)` against the linked
 account, and `Action.requires_home_assistant(params)` against the configured
-server — three services, one rule.
+server, plus `Action.is_available(params)` for a missing local program or
+selected target — one rule.
 
 The consequence worth knowing: a key holding a Twitch marker and an OBS chapter
 marker does **not** fade when OBS is closed, because it still places the Twitch
@@ -3306,7 +3358,8 @@ ignored and you will chase a ghost.
 
 6. **AI output is an untrusted proposal, never an action.** Keep provider API
    keys in `ApiKeyStore`; a display mask must never become a request credential.
-   Keep context optional and limited to bounded OBS/page names, and exclude
+   Keep context optional and limited to bounded OBS/page/Steam names and Steam
+   AppIDs, and exclude
    `sys.command`, `obs.raw` and `web.request` from the provider catalogue: each
    reaches something outside this application on the strength of a string.
    Validate every response

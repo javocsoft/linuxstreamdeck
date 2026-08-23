@@ -1,10 +1,12 @@
 """Reaching the machine's own tools from inside a sandbox.
 
-Nine features here work by running a program that belongs to the desktop rather
-than to this application: `pactl` for per-application audio and the soundboard,
+System integrations here work by running a program that belongs to the desktop
+rather than to this application: `pactl` for per-application audio and the soundboard,
 `playerctl` for media transport and what is playing, `ydotool` for shortcuts,
 `avahi-browse` to find Key Lights, `nvidia-smi` for GPU load, `pgrep` to see
-whether an application is running. Outside a sandbox they are simply on PATH.
+whether an application is running, and Steam plus its local metadata for game
+keys. Outside a sandbox they are simply on PATH or below the user's Steam
+libraries.
 
 Inside a Flatpak they are not, and `shutil.which` answers None for every one of
 them, so the application would report the whole desktop as missing on a machine

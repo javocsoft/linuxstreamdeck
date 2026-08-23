@@ -163,10 +163,11 @@ class AIKeyDialog(Adw.Window):
         self.settings.add_row(key_box)
 
         self.include_context = Adw.SwitchRow(
-            title="Include OBS and page names",
+            title="Include OBS, page and Steam names",
             subtitle=(
-                "Only OBS and page names are sent. Passwords, commands and the "
-                "full configuration are never included."
+                "Only OBS names, page names and installed Steam game names and "
+                "AppIDs are sent. Passwords, commands and the full configuration "
+                "are never included."
             ),
         )
         self.include_context.set_active(
@@ -275,9 +276,9 @@ class AIKeyDialog(Adw.Window):
             " · ".join(
                 (
                     self._key_summary(),
-                    "OBS context on"
+                    "Context on"
                     if self.include_context.get_active()
-                    else "OBS context off",
+                    else "Context off",
                     "billed by your provider",
                 )
             )

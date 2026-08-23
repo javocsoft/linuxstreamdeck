@@ -131,7 +131,7 @@ def _panel(
         return
 
     ink = dial.text_color or TEXT_COLOR
-    label = dial.label or ""
+    label = dial.label or _default_label(dial)
     height = bottom - top
     icon_ref = dial.icon or _default_icon(dial)
     # The value replaces the icon rather than joining it: the strip is 100 px
@@ -167,8 +167,30 @@ def _default_icon(dial) -> str:
     for steps in (dial.steps_press, dial.steps_right, dial.steps_left):
         for step in steps:
             action = action_registry.get(step.action)
-            if action is not None and action.default_icon:
-                return action.default_icon
+            if action is None:
+                continue
+            try:
+                if icon := action.icon_for(step.params):
+                    return icon
+            except Exception:
+                continue
+    return ""
+
+
+def _default_label(dial) -> str:
+    """The first useful inherited action label for an otherwise unnamed dial."""
+    from ..core import actions as action_registry
+
+    for steps in (dial.steps_press, dial.steps_right, dial.steps_left):
+        for step in steps:
+            action = action_registry.get(step.action)
+            if action is None:
+                continue
+            try:
+                if label := action.label_for(step.params):
+                    return label
+            except Exception:
+                continue
     return ""
 
 

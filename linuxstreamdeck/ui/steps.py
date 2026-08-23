@@ -37,7 +37,7 @@ log = logging.getLogger(__name__)
 CATEGORY_ORDER = [
     "OBS · Scenes", "OBS · Recording & Streaming", "OBS · Audio",
     "OBS · Sources & Filters", "OBS · Media", "OBS · Advanced",
-    "System", "Web", "Lights", "Home Assistant", "Navigation",
+    "System", "Steam", "Web", "Lights", "Home Assistant", "Navigation",
 ]
 
 # Option sources answered locally, without OBS. They are the same ones
@@ -45,7 +45,8 @@ CATEGORY_ORDER = [
 # or a local dropdown stops filling while OBS is closed.
 LOCAL_CHOICE_SOURCES = frozenset({
     "pages", "deck_profiles", "applications", "audio_apps", "audio_devices",
-    "key_lights", "network_interfaces", "ha_entities",
+    "key_lights", "network_interfaces", "ha_entities", "steam_games",
+    "steam_recent_games",
 })
 
 # Of those, the ones whose *empty* answer is a real answer. Everything else
@@ -522,10 +523,24 @@ def _row(label: str, widget: Gtk.Widget) -> Gtk.Box:
 def _display_options(source: str, options: list[str]) -> tuple[list[str], dict[str, str]]:
     """Labels to show for a dynamic dropdown, plus their stored values.
 
-    Only OBS hotkeys need this: their identifiers ("OBSBasic.StartStreaming")
-    are what the protocol takes but not what anyone wants to read. Everything
-    else already lists real names, so it maps to itself.
+    Stable identifiers such as an OBS hotkey or Steam AppID are what the action
+    takes, but not what anyone wants to read.  The dropdown shows a friendly
+    name and maps it back to that identifier when the key is saved.
     """
+    if source in ("steam_games", "steam_recent_games"):
+        from ..core import steam
+
+        labels: list[str] = []
+        values: dict[str, str] = {}
+        for appid in options:
+            label = steam.game_label(appid)
+            if label in values and values[label] != appid:
+                label = f"{label} (AppID {appid})"
+            if label in values:
+                continue
+            labels.append(label)
+            values[label] = appid
+        return labels, values
     if source == "network_interfaces":
         # `enx00e04c3676eb` is derived from a MAC address and tells nobody
         # anything. The key still stores the interface name, which is what
@@ -1045,11 +1060,23 @@ class StepEditor(Gtk.Box):
             return Gtk.SpinButton(adjustment=adj, digits=digits)
         if param.choices_source:
             options = self._fetch_choices(param.choices_source)
+            source_had_options = bool(options)
             # A value already stored on the key stays selectable even when OBS
             # no longer reports it, so opening a key never silently drops it.
             if keep_unknown and value and value not in options:
                 options.insert(0, value)
-            if options or self._choices_known(param.choices_source):
+            # With no Steam catalogue to ask, a stored portable AppID remains
+            # an editable entry rather than becoming a one-item dropdown.  As
+            # soon as installed games exist it joins their normal dropdown.
+            steam_unknown_only = (
+                param.choices_source in ("steam_games", "steam_recent_games")
+                and bool(value)
+                and not source_had_options
+            )
+            if (
+                not steam_unknown_only
+                and (options or self._choices_known(param.choices_source))
+            ):
                 labels, values = _display_options(param.choices_source, options)
                 dd = self._choice_dd(labels, _label_for(values, value))
                 # What the user reads is not always what OBS needs; remember the
@@ -1196,6 +1223,10 @@ class StepEditor(Gtk.Box):
                 from ..core.apps import application_choices
 
                 return application_choices()
+            if source in ("steam_games", "steam_recent_games"):
+                from ..core import steam
+
+                return steam.game_choices(recent=source == "steam_recent_games")
             if source == "ha_entities":
                 client = getattr(self.app, "home_assistant", None)
                 if client is None:

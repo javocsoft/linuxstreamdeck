@@ -43,9 +43,10 @@ Never trust a documentation claim without checking its source. Verify at least:
 - **Action catalogue:** every action-registering module —
   `linuxstreamdeck/obs/actions.py`, `linuxstreamdeck/twitch/actions.py`,
   `linuxstreamdeck/basic_actions.py`, `linuxstreamdeck/web_actions.py`,
-  `linuxstreamdeck/light_actions.py`, `linuxstreamdeck/system_stats.py` and
-  `linuxstreamdeck/ha_actions.py` — against the user-facing action tables and
-  category lists in README.md and AGENTS.md.
+  `linuxstreamdeck/light_actions.py`, `linuxstreamdeck/system_stats.py`,
+  `linuxstreamdeck/ha_actions.py` and `linuxstreamdeck/steam_actions.py` —
+  against the user-facing action tables and category lists in README.md and
+  AGENTS.md.
 - **Key types and config:** `linuxstreamdeck/core/config.py`, config paths,
   `LSD_CONFIG_DIR`, backups, import/export versions and limits, portable audio
   and exit images, timer-sound deduplication, legacy page-action migration,

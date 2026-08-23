@@ -749,6 +749,8 @@ class AISettings:
     provider: str = PROVIDER_OPENAI
     openai_model: str = DEFAULT_OPENAI_MODEL
     anthropic_model: str = DEFAULT_ANTHROPIC_MODEL
+    # The persisted name predates Steam context. Keep it for configuration and
+    # export compatibility; the UI intentionally calls this simply "context".
     include_obs_context: bool = False
 
 

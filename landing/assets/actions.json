@@ -881,6 +881,124 @@
    ]
   },
   {
+   "id": "steam.game.recent",
+   "name": "Launch recent Steam game",
+   "category": "Steam",
+   "description": "Choose among installed games that Steam records as previously played, ordered with the most recent first.",
+   "icon": "mdi:history",
+   "params": [
+    {
+     "name": "appid",
+     "label": "Recent game",
+     "kind": "string",
+     "choices": []
+    },
+    {
+     "name": "show_name",
+     "label": "Show game name on key",
+     "kind": "choice",
+     "choices": [
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "needs": []
+  },
+  {
+   "id": "steam.game.launch",
+   "name": "Launch Steam game",
+   "category": "Steam",
+   "description": "Launch an installed Steam game. The key stores its portable AppID and uses artwork already present in Steam's local cache.",
+   "icon": "mdi:steam",
+   "params": [
+    {
+     "name": "appid",
+     "label": "Game",
+     "kind": "string",
+     "choices": []
+    },
+    {
+     "name": "show_name",
+     "label": "Show game name on key",
+     "kind": "choice",
+     "choices": [
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "needs": []
+  },
+  {
+   "id": "steam.game.details",
+   "name": "Open Steam game details",
+   "category": "Steam",
+   "description": "Open an installed game's details page in the Steam Library.",
+   "icon": "mdi:information-outline",
+   "params": [
+    {
+     "name": "appid",
+     "label": "Game",
+     "kind": "string",
+     "choices": []
+    },
+    {
+     "name": "show_name",
+     "label": "Show game name on key",
+     "kind": "choice",
+     "choices": [
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "needs": []
+  },
+  {
+   "id": "steam.open",
+   "name": "Open Steam section",
+   "category": "Steam",
+   "description": "Open Steam home, Library, Store, Downloads, Friends, Settings or Big Picture.",
+   "icon": "mdi:steam",
+   "params": [
+    {
+     "name": "section",
+     "label": "Section",
+     "kind": "choice",
+     "choices": [
+      "main",
+      "library",
+      "store",
+      "downloads",
+      "friends",
+      "settings",
+      "big_picture"
+     ]
+    }
+   ],
+   "needs": []
+  },
+  {
+   "id": "steam.game.resume",
+   "name": "Resume last Steam game",
+   "category": "Steam",
+   "description": "Launch the installed game with the most recent Last Played time in Steam's local library.",
+   "icon": "mdi:history",
+   "params": [
+    {
+     "name": "show_name",
+     "label": "Show game name on key",
+     "kind": "choice",
+     "choices": [
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "needs": []
+  },
+  {
    "id": "sys.app.close",
    "name": "Close application",
    "category": "System",
