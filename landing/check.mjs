@@ -14,7 +14,7 @@
  * Run it after touching card() in app.js or _card_html() in generate.py.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,6 +23,15 @@ const read = (name) => readFileSync(join(HERE, name), "utf8");
 
 const html = read("index.html");
 const data = JSON.parse(read("assets/actions.json"));
+const pressKitPath = "assets/downloads/linuxstreamdeck-press-kit.zip";
+
+if (
+  !html.includes(`href="${pressKitPath}"`) ||
+  !existsSync(join(HERE, pressKitPath))
+) {
+  console.error("FAIL  the landing-page press kit link or download is missing");
+  process.exit(1);
+}
 
 function escapeHTML(value) {
   return String(value)

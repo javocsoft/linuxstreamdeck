@@ -3653,6 +3653,29 @@ physical hardware while Mini, Neo, XL and Stream Deck + layouts are verified in
 simulation. Do not hand-edit generated gallery PNGs; update the generator or its
 canonical `docs/screenshot.png` input and regenerate all six images together.
 
+`marketing/generate_press_kit.py` then builds `marketing/press-kit/` and the
+byte-reproducible landing download at
+`landing/assets/downloads/linuxstreamdeck-press-kit.zip`. The package SVG at
+`packaging/com.javocsoft.LinuxStreamDeck.svg` is the only icon source: the
+generator copies it byte-for-byte as the master vector and rasterizes the
+transparent 1024/512/256/128 PNGs plus prepared light/dark previews. It copies
+the six gallery PNGs unchanged, includes the repository GPL text, writes
+`SHA256SUMS` for every other press-kit file, and archives the result under
+stable timestamps and permissions. Rebuild it after the gallery, package icon
+or press-kit README:
+
+```bash
+.venv/bin/python marketing/generate_press_kit.py
+node landing/check.mjs
+```
+
+The press-kit README must preserve the gallery's representative-value and
+hardware disclosures; the copied compositions are not live desktop or hardware
+captures. Do not hand-edit its generated icons, screenshots, checksums or ZIP.
+`landing/check.mjs` asserts that the landing contains the download link and that
+the archive exists, in addition to its catalogue checks; it does not replace
+regenerating or inspecting the archive.
+
 ---
 
 ## 7. Documentation
@@ -3666,8 +3689,9 @@ The project's documentation must stay in sync with the code. Documentation files
 - `agent-definitions/` — canonical prompts, provider settings and the generator
   for Claude/Codex agent adapters.
 - `docs/` — assets such as `screenshot.png`.
-- `marketing/` — reproducible feature gallery, its generator and provenance
-  notes.
+- `marketing/` — reproducible feature gallery, press kit, both generators and
+  their provenance notes; the generated press-kit ZIP is served from
+  `landing/assets/downloads/`.
 
 Custom agent prompts must be edited only below `agent-definitions/`; files below
 `.claude/agents/` and `.codex/agents/` are generated provider adapters. After an

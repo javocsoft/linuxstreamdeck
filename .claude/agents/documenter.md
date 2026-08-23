@@ -97,13 +97,21 @@ Never trust a documentation claim without checking its source. Verify at least:
   `linuxstreamdeck/ui/ai_assistant.py` and provider key storage, including
   bounded opt-in context, blocked dangerous actions, local validation and
   explicit editor review/save.
-- **Marketing gallery:** `marketing/generate.py`, `marketing/README.md` and all
-  six generated PNGs, including the isolated regeneration command, use of real
-  application render paths and the canonical hand-taken main-window screenshot,
-  representative-value disclosure, and the exact hardware caveat that only the
-  MK.2 is physically tested while Mini, Neo, XL and Stream Deck + layouts are
-  verified in simulation. Never describe a generated composition as a live
-  hardware or desktop capture.
+- **Marketing gallery and press kit:** `marketing/generate.py`,
+  `marketing/generate_press_kit.py`, both marketing READMEs, all six gallery
+  PNGs, `marketing/press-kit/` and the landing download. Verify the isolated
+  gallery command, use of real application render paths and the canonical
+  hand-taken main-window screenshot. The package SVG is the only press-kit icon
+  source; its vector copy must be byte-identical, raster variants derive from
+  it, screenshots are unchanged gallery copies, checksums cover every included
+  file except `SHA256SUMS` itself, and the ZIP is byte-reproducible. Preserve
+  the representative-value disclosure and the exact hardware caveat that only
+  the MK.2 is physically
+  tested while Mini, Neo, XL and Stream Deck + layouts are verified in
+  simulation. Never describe a generated composition as a live hardware or
+  desktop capture. Confirm the landing links the archive and `landing/check.mjs`
+  checks that link and file without overstating that as archive-content
+  validation.
 - **Critical invariants:** BASIC Pillow layout, shared `RENDER_LOCK`, serialized
   OBS requests, separate action/render workers and ordered activity shutdown,
   same-key restart cancellation and predecessor ordering, exclusive/cancellable

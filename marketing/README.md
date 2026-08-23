@@ -1,5 +1,10 @@
 # LinuxStreamDeck marketing gallery
 
+The downloadable [LinuxStreamDeck press kit](press-kit/README.md) complements
+this gallery with the official SVG, transparent PNG icon exports, prepared
+light and dark backgrounds, editorial copy, licensing and a self-contained
+copy of every screenshot.
+
 These images are reproducible marketing captures built from the current
 application and its real rendering paths. They do not use generated user
 interfaces, borrowed hardware mockups or features that LinuxStreamDeck does not
@@ -29,4 +34,10 @@ configuration directory:
 
 ```bash
 LSD_CONFIG_DIR="$(mktemp -d)" .venv/bin/python marketing/generate.py
+```
+
+Then rebuild the press kit and the archive offered by the landing page:
+
+```bash
+.venv/bin/python marketing/generate_press_kit.py
 ```

@@ -54,6 +54,20 @@ resulting images back. The function accepts `size`, `label`, `icon_path`, `bg`,
 `active`, `busy`, `busy_phase`, `badge`, `center_text` and `icon_color`;
 `to_png_bytes` serializes the image.
 
+When the marketing gallery or press kit is in scope, inspect it offscreen too.
+Run the gallery generator only with an isolated `LSD_CONFIG_DIR`, then run
+`marketing/generate_press_kit.py`. Confirm the press-kit SVG is byte-identical
+to `packaging/com.javocsoft.LinuxStreamDeck.svg`; every transparent PNG is RGBA
+at its named square size; the light/dark previews are RGB 1200x1200; and all six
+press-kit screenshots are byte-identical to their 1600x900 RGB gallery sources.
+Verify `SHA256SUMS`, the ZIP member list, stable timestamps/permissions and
+byte-for-byte determinism across two builds. Keep the representative-value and
+hardware caveats visible: only the MK.2 has physical testing, while Mini, Neo,
+XL and Stream Deck + layouts are simulated. These are generated presentations,
+not live desktop or hardware captures. `node landing/check.mjs` checks that the
+landing links an existing archive, but objective archive inspection remains part
+of this audit.
+
 Cover a representative matrix:
 
 - Built-in library glyphs (`"mdi:name"`) and a user image when relevant.

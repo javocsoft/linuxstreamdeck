@@ -16,6 +16,7 @@ landing/
     ├── style.css       dark by default, light theme follows the visitor
     ├── app.js          action search and guide navigation
     ├── actions.json    generated: the action and game catalogues
+    ├── downloads/      generated press-kit download
     └── img/
         ├── keys-*.png      generated: composed by the real key/game renderers
         ├── og-card.png     generated: the 1200x630 social sharing card
@@ -78,6 +79,20 @@ hand-taken `docs/screenshot.png`.
 The favicons are rasterized from `logo.svg` through GdkPixbuf, which comes with
 PyGObject and is therefore already a dependency; no standalone rasterizer
 (rsvg-convert, Inkscape, ImageMagick) is assumed to be installed.
+
+The hero and footer link to
+`assets/downloads/linuxstreamdeck-press-kit.zip`. Rebuild that archive from
+the canonical package icon and the six marketing images with:
+
+```bash
+.venv/bin/python marketing/generate_press_kit.py
+```
+
+The archive is byte-reproducible and includes its own README, license,
+checksums, vector and raster icons, and unchanged copies of all six screenshots.
+The package SVG at `../packaging/com.javocsoft.LinuxStreamDeck.svg` is its only
+icon source. `node landing/check.mjs` verifies that this page links an existing
+archive; inspect the archive or regenerate it to validate its contents.
 
 ## Why part of index.html is generated
 
