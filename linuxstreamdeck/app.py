@@ -9,7 +9,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib  # noqa: E402
+from gi.repository import Adw, Gio, GLib  # noqa: E402
 
 from . import APP_ID  # noqa: E402
 from .ai.service import AIService  # noqa: E402
@@ -36,6 +36,7 @@ from .core.secrets import (  # noqa: E402
 from .core.starter import is_first_run  # noqa: E402
 from .device.manager import DeckManager  # noqa: E402
 from .obs.client import OBSClient  # noqa: E402
+from .twitch.auto_category import AutomaticCategoryManager  # noqa: E402
 from .twitch.client import TwitchClient  # noqa: E402
 from .twitch.eventsub import EventSubSession  # noqa: E402
 
@@ -86,6 +87,10 @@ class LinuxStreamDeckApp:
             store=TwitchTokenStore(),
             client_id=self.config.twitch.client_id,
         )
+        self.twitch_categories = AutomaticCategoryManager(
+            self.config, self.bus, self.twitch
+        )
+        self.bus.subscribe("notification", self._show_notification)
         self.ha_tokens = HomeAssistantTokenStore()
         self.home_assistant = HomeAssistantClient(
             store=self.ha_tokens,
@@ -107,6 +112,7 @@ class LinuxStreamDeckApp:
         self.controller = DeckController(
             self.config, self.bus, self.obs, self.deck, twitch=self.twitch,
             home_assistant=self.home_assistant,
+            twitch_categories=self.twitch_categories,
         )
         self.bus.subscribe("game.settings", self._save_game_settings)
         # A state that changed while nobody was looking repaints the deck at
@@ -126,6 +132,19 @@ class LinuxStreamDeckApp:
         """Keep automatic screen saving out of an active OBS session."""
         self.deck.set_screensaver_suppressed(
             bool(_data["recording"] or _data["streaming"])
+        )
+
+    def _show_notification(self, _topic, data: dict) -> None:
+        """One quiet desktop notification for unattended background work."""
+        if self._shutting_down:
+            return
+        notification = Gio.Notification.new(
+            str(data.get("title") or "LinuxStreamDeck")
+        )
+        if body := str(data.get("body") or ""):
+            notification.set_body(body)
+        self.gtk_app.send_notification(
+            str(data.get("id") or "linuxstreamdeck"), notification
         )
 
     def _save_game_settings(self, _topic, _data) -> None:
@@ -178,6 +197,7 @@ class LinuxStreamDeckApp:
             self.tray.stop()
             self.tray = None
         self.controller.shutdown()
+        self.twitch_categories.stop()
         self.deck.stop()
         self.obs.stop()
         # The event session before the client it makes requests through, for

@@ -2,4 +2,4 @@
 
 APP_ID = "com.javocsoft.LinuxStreamDeck"
 APP_NAME = "LinuxStreamDeck"
-VERSION = "0.3.9"
+VERSION = "0.4.0"

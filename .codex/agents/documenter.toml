@@ -55,6 +55,14 @@ Never trust a documentation claim without checking its source. Verify at least:
   `linuxstreamdeck/ha_actions.py` and `linuxstreamdeck/steam_actions.py` —
   against the user-facing action tables and category lists in README.md and
   AGENTS.md.
+- **Automatic Twitch categories:** `linuxstreamdeck/twitch/auto_category.py`,
+  `core/steam.py`, `twitch/client.py`, `ui/twitch_settings.py`, `app.py` and the
+  persisted `TwitchSettings`, including opt-in/paused global state, OBS-streaming
+  gating, stable same-user Steam AppID detection, ambiguous multi-game refusal,
+  strict exact matches and user-confirmed mappings, retry/manual-override policy,
+  desktop notifications, portable public identifiers, toggle-key feedback and
+  manager shutdown/unsubscription order. Never describe recording alone, window
+  focus or a ranked near-match as sufficient for an unattended category change.
 - **Key types and config:** `linuxstreamdeck/core/config.py`, config paths,
   `LSD_CONFIG_DIR`, backups, import/export versions and limits, portable audio
   and exit images, timer-sound deduplication, legacy page-action migration,

@@ -75,7 +75,7 @@ AVATAR_CACHE_LIMIT = 128
 
 @dataclass(frozen=True)
 class CategorySuggestion:
-    """One row of the editor's category list: a name and its artwork.
+    """One Twitch category: stable id, name and optional artwork.
 
     The artwork is what makes the list usable at a glance. A search for
     "detroit" answers "Detroit", "Detroit: Become Human" and "The Detroit
@@ -84,6 +84,7 @@ class CategorySuggestion:
 
     name: str
     box_art_url: str = ""
+    id: str = ""
 
 
 class TwitchClient:
@@ -103,6 +104,10 @@ class TwitchClient:
         self._channel: dict[str, Any] = {}
         self._channel_at = 0.0
         self._channel_pending = False
+        # A refresh scheduled immediately before a title/category mutation may
+        # answer afterwards.  Its snapshot belongs to the old generation and
+        # must not overwrite the state implied by the successful PATCH.
+        self._channel_generation = 0
         self._categories: dict[str, str] = {}
         self._searches: dict[str, list[CategorySuggestion]] = {}
         self._art: dict[str, bytes | None] = {}
@@ -290,13 +295,14 @@ class TwitchClient:
             schedule = wanted and not self._channel_pending
             if schedule:
                 self._channel_pending = True
+                generation = self._channel_generation
         if schedule:
-            self._submit(self._refresh_channel)
+            self._submit(lambda: self._refresh_channel(generation))
         if age is not None and age >= CHANNEL_STALE:
             return {}
         return snapshot
 
-    def _refresh_channel(self) -> None:
+    def _refresh_channel(self, generation: int) -> None:
         try:
             snapshot = self._read_channel()
         except auth.TwitchAuthError as error:
@@ -312,6 +318,8 @@ class TwitchClient:
             with self._lock:
                 self._channel_pending = False
         with self._lock:
+            if generation != self._channel_generation:
+                return
             self._channel = snapshot
             self._channel_at = time.monotonic()
 
@@ -322,6 +330,7 @@ class TwitchClient:
             "viewers": None,
             "title": "",
             "category": "",
+            "category_id": "",
             "started_at": None,
             "followers": None,
         }
@@ -333,6 +342,7 @@ class TwitchClient:
             snapshot["viewers"] = _as_int(first.get("viewer_count"))
             snapshot["title"] = str(first.get("title") or "")
             snapshot["category"] = str(first.get("game_name") or "")
+            snapshot["category_id"] = str(first.get("game_id") or "")
             snapshot["started_at"] = _as_epoch(first.get("started_at"))
         # Asked even while live: this is the authoritative title and category,
         # and it is the only source of them when the channel is offline, which
@@ -343,6 +353,9 @@ class TwitchClient:
             snapshot["title"] = str(entries[0].get("title") or snapshot["title"])
             snapshot["category"] = str(
                 entries[0].get("game_name") or snapshot["category"]
+            )
+            snapshot["category_id"] = str(
+                entries[0].get("game_id") or snapshot["category_id"]
             )
         try:
             followers = self._get(
@@ -384,6 +397,32 @@ class TwitchClient:
         )
         self._invalidate()
         return matched
+
+    def set_category_id(self, category_id: str, name: str = "") -> str:
+        """Set a category whose stable Twitch id is already known.
+
+        Automatic Steam mappings store the id precisely so a game transition
+        does not perform a search or risk choosing a similarly named result
+        while the broadcaster is live.
+        """
+        value = str(category_id or "").strip()
+        if not value.isascii() or not value.isdigit():
+            raise TwitchError("The saved Twitch category is no longer valid")
+        self._patch(
+            "/channels", {"broadcaster_id": self._user_id()}, {"game_id": value}
+        )
+        category_name = str(name or "").strip()
+        with self._lock:
+            # The PATCH succeeded, so this is newer than any in-flight GET.
+            # Keeping an optimistic category also prevents a network outage
+            # from making a stale pre-PATCH value look like a manual override.
+            self._channel = dict(self._channel)
+            self._channel["category_id"] = value
+            if category_name:
+                self._channel["category"] = category_name
+            self._channel_at = time.monotonic()
+            self._channel_generation += 1
+        return category_name
 
     def create_clip(self) -> str:
         """Clip the last few seconds; answers the URL to edit it."""
@@ -647,7 +686,7 @@ class TwitchClient:
         self._post("/streams/markers", body=body)
 
     def search_categories(
-        self, query: str, limit: int = 8
+        self, query: str, limit: int = 8, *, strict: bool = False
     ) -> list["CategorySuggestion"]:
         """Categories matching what has been typed so far.
 
@@ -677,6 +716,8 @@ class TwitchClient:
         try:
             answer = self._get("/search/categories", {"query": text, "first": 20})
         except TwitchError:
+            if strict:
+                raise
             log.debug("Could not search Twitch categories", exc_info=True)
             return []
         entries = answer.get("data")
@@ -684,6 +725,7 @@ class TwitchClient:
             CategorySuggestion(
                 name=str(entry.get("name") or ""),
                 box_art_url=_box_art_url(entry.get("box_art_url")),
+                id=str(entry.get("id") or ""),
             )
             for entry in (entries if isinstance(entries, list) else [])
             if isinstance(entry, dict) and entry.get("name")
@@ -698,6 +740,29 @@ class TwitchClient:
                 if isinstance(entry, dict) and entry.get("name") and entry.get("id"):
                     self._categories[str(entry["name"]).casefold()] = str(entry["id"])
         return found[:limit]
+
+    def exact_category(self, name: str) -> CategorySuggestion | None:
+        """A category whose name matches exactly, never a ranked guess.
+
+        This is the safe automatic path.  The ordinary key action deliberately
+        accepts an approximate query chosen by the user; an unattended game
+        detector must be stricter and leave an unresolved mapping for review.
+        """
+        wanted = str(name or "").strip()
+        if not wanted:
+            return None
+        key = " ".join(wanted.split()).casefold()
+        return next(
+            (
+                suggestion
+                for suggestion in self.search_categories(
+                    wanted, limit=20, strict=True
+                )
+                if " ".join(suggestion.name.split()).casefold() == key
+                and suggestion.id
+            ),
+            None,
+        )
 
     def box_art(self, url: str) -> bytes | None:
         """One category's artwork, cached by address.
@@ -757,6 +822,7 @@ class TwitchClient:
         """
         with self._lock:
             self._channel_at = 0.0
+            self._channel_generation += 1
 
     # ---------- requests ----------
 

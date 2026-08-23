@@ -71,6 +71,9 @@ maintenance contract.
   per-game asset/cue/package mappings, bounded audio, screen-saver reason
   composition and configured-page restoration, including Neon Relay route,
   progression, recovery, upgrade and Plus dial/strip invariants,
+  opt-in automatic Twitch categories with stable installed Steam AppID
+  detection, OBS-streaming gating, exact/user-confirmed mappings, manual
+  override precedence and ordered worker shutdown,
   AI credential/context/proposal safety, reusing feedback color constants, and
   English-only with no accents. It only reports; it does not edit code.
 

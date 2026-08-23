@@ -39,11 +39,17 @@ LAUNCH_COOLDOWN_SECONDS = 2.0
 READ_TIMEOUT_SECONDS = 4.0
 MAX_VDF_BYTES = 4 * 1024 * 1024
 MAX_ART_BYTES = 16 * 1024 * 1024
+MAX_PROCESS_ENVIRON_BYTES = 512 * 1024
 ART_SIZE = 256
 RECENT_GAME_LIMIT = 50
 
 _APPID_RE = re.compile(r"^[1-9][0-9]{0,9}$")
 _TOKEN_RE = re.compile(r'//[^\r\n]*|"((?:\\.|[^"\\])*)"|([{}])')
+_PROCESS_APPID_KEYS = (
+    b"STEAM_COMPAT_APP_ID",
+    b"SteamAppId",
+    b"SteamGameId",
+)
 
 # These manifests are compatibility tools and shared runtimes, not games.  A
 # manifest does not expose a dependable application type, so the names Steam
@@ -390,6 +396,111 @@ def game_label(appid) -> str:
 def last_played_game() -> SteamGame | None:
     recent = recent_games()
     return recent[0] if recent else None
+
+
+def _process_ids(proc_root: Path) -> tuple[str, ...]:
+    """PIDs whose environments can identify a running Steam title.
+
+    A normal package sees the machine's procfs directly.  A Flatpak may see a
+    private process view, so it asks the host's ``ps`` for the current user's
+    PIDs and reads those environments through the same host-aware path used by
+    Steam metadata.  Failure is an empty answer: automatic category detection
+    is optional and must never disturb the key renderer.
+    """
+    if proc_root == Path("/proc") and host.in_flatpak():
+        executable = host.which("ps")
+        if executable is None:
+            return ()
+        try:
+            result = subprocess.run(
+                host.argv([
+                    executable,
+                    "-u",
+                    str(os.getuid()),
+                    "-o",
+                    "pid=",
+                ]),
+                capture_output=True,
+                text=True,
+                timeout=READ_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ()
+        if result.returncode != 0:
+            return ()
+        return tuple(
+            value for value in (part.strip() for part in result.stdout.split())
+            if value.isascii() and value.isdigit()
+        )
+    try:
+        entries = tuple(proc_root.iterdir())
+    except OSError:
+        return ()
+    found: list[str] = []
+    for entry in entries:
+        if not entry.name.isascii() or not entry.name.isdigit():
+            continue
+        try:
+            owned = entry.stat().st_uid == os.getuid()
+        except OSError:
+            # Processes disappear between listing and stat constantly; one
+            # short-lived PID must not blank the whole detector pass.
+            continue
+        if owned:
+            found.append(entry.name)
+    return tuple(found)
+
+
+def _process_appid(payload: bytes | None) -> str:
+    if not payload:
+        return ""
+    environment: dict[bytes, bytes] = {}
+    for item in payload.split(b"\0"):
+        key, separator, value = item.partition(b"=")
+        if separator and key in _PROCESS_APPID_KEYS:
+            environment[key] = value
+    for key in _PROCESS_APPID_KEYS:
+        try:
+            candidate = environment.get(key, b"").decode("ascii")
+        except UnicodeDecodeError:
+            continue
+        if appid := valid_appid(candidate):
+            return appid
+    return ""
+
+
+def running_games(
+    *,
+    proc_root: Path = Path("/proc"),
+    pids: tuple[str, ...] | None = None,
+    games: tuple[SteamGame, ...] | None = None,
+) -> tuple[SteamGame, ...]:
+    """Installed Steam games represented by a live same-user process.
+
+    Steam and Proton normally pass an AppID through the launched process
+    environment.  It is a deliberately layered signal rather than a claim
+    about an executable name: Proton, launchers and native binaries all look
+    different, while their stable AppID maps directly onto the manifests the
+    integration already indexes.  Unreadable and unknown processes are simply
+    ignored.
+    """
+    known = {
+        item.appid: item
+        for item in (games if games is not None else installed_games())
+    }
+    if not known:
+        return ()
+    found: set[str] = set()
+    for pid in pids if pids is not None else _process_ids(proc_root):
+        appid = _process_appid(
+            _read(proc_root / str(pid) / "environ", MAX_PROCESS_ENVIRON_BYTES)
+        )
+        if appid in known:
+            found.add(appid)
+    return tuple(
+        sorted((known[appid] for appid in found), key=lambda item: item.name.casefold())
+    )
 
 
 def _cache_directory() -> Path:

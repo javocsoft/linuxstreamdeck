@@ -1,5 +1,5 @@
 {
- "version": "0.3.9",
+ "version": "0.4.0",
  "actions": [
   {
    "id": "ha.state",
@@ -1657,6 +1657,17 @@
      ]
     }
    ],
+   "needs": [
+    "Twitch"
+   ]
+  },
+  {
+   "id": "twitch.auto_category",
+   "name": "Toggle automatic category",
+   "category": "Twitch",
+   "description": "Enable, pause, or resume automatic Twitch category changes from the Steam game detected while OBS is streaming.",
+   "icon": "mdi:sync-circle",
+   "params": [],
    "needs": [
     "Twitch"
    ]

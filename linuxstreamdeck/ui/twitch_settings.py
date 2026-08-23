@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 
 import gi
 
@@ -17,13 +18,16 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from ..core import steam  # noqa: E402
 from ..twitch import auth  # noqa: E402
+from ..twitch.auto_category import STATE_TOPIC  # noqa: E402
 from ..twitch.constants import (  # noqa: E402
     CONNECTIONS_URL,
     DEFAULT_CLIENT_ID,
     SCOPES,
 )
 from ..twitch.http import TwitchError  # noqa: E402
+from .steps import _CompletionPopup  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -35,11 +39,12 @@ class TwitchSettingsDialog(Adw.Window):
             modal=True,
             title="Twitch account",
             default_width=520,
-            default_height=560,
+            default_height=700,
         )
         self.app = app
         self._flow: threading.Thread | None = None
         self._cancel = threading.Event()
+        self._updating_automatic = False
 
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
@@ -81,6 +86,34 @@ class TwitchSettingsDialog(Adw.Window):
         self.settings_group.add(self.client_id)
         page.add(self.settings_group)
 
+        self.automatic_group = Adw.PreferencesGroup(
+            title="Automatic category",
+            description=(
+                "Keep the Twitch category aligned with the Steam game that "
+                "is running while OBS is streaming. Ambiguous games are never "
+                "guessed."
+            ),
+        )
+        self.automatic_switch = Adw.SwitchRow(
+            title="Automatically update Twitch category",
+            subtitle="Exact matches are remembered; uncertain ones wait for you",
+        )
+        self.automatic_switch.connect(
+            "notify::active", self._on_automatic_changed
+        )
+        self.automatic_group.add(self.automatic_switch)
+        self.automatic_status = Adw.ActionRow(title="Status")
+        self.automatic_group.add(self.automatic_status)
+        self.mapping_row = Adw.ActionRow(title="Game mappings")
+        self.mapping_button = Gtk.Button(
+            label="Manage…", valign=Gtk.Align.CENTER
+        )
+        self.mapping_button.connect("clicked", self._open_mappings)
+        self.mapping_row.add_suffix(self.mapping_button)
+        self.mapping_row.set_activatable_widget(self.mapping_button)
+        self.automatic_group.add(self.mapping_row)
+        page.add(self.automatic_group)
+
         actions = Adw.PreferencesGroup()
         self.link_button = Gtk.Button(label="Connect a Twitch account", margin_top=6)
         self.link_button.add_css_class("suggested-action")
@@ -110,11 +143,15 @@ class TwitchSettingsDialog(Adw.Window):
         # Kept as a bound method rather than a lambda: `unsubscribe` matches on
         # the callback itself, so a fresh lambda could never be removed.
         app.bus.subscribe("twitch.state", self._on_twitch_state)
+        app.bus.subscribe(STATE_TOPIC, self._on_automatic_state)
         self.connect("close-request", self._on_close)
         self._refresh()
 
     def _on_twitch_state(self, _topic, _data) -> None:
         GLib.idle_add(self._refresh)
+
+    def _on_automatic_state(self, _topic, _data) -> None:
+        GLib.idle_add(self._refresh_automatic)
 
     # ---------- presentation ----------
 
@@ -184,7 +221,33 @@ class TwitchSettingsDialog(Adw.Window):
         self.link_button.set_label(
             "Connect a different account" if linked else "Connect a Twitch account"
         )
+        self._refresh_automatic()
         return False
+
+    def _refresh_automatic(self) -> bool:
+        manager = self.app.twitch_categories
+        state = manager.snapshot()
+        self._updating_automatic = True
+        self.automatic_switch.set_active(state.enabled)
+        self._updating_automatic = False
+        self.automatic_status.set_subtitle(state.status)
+        mappings = self.app.config.twitch.category_mappings
+        subtitle = (
+            f"{len(mappings)} saved mapping"
+            f"{'s' if len(mappings) != 1 else ''}"
+        )
+        if state.pending_name:
+            subtitle += f" · {state.pending_name} needs a category"
+        self.mapping_row.set_subtitle(subtitle)
+        return False
+
+    def _on_automatic_changed(self, row, _param) -> None:
+        if self._updating_automatic:
+            return
+        self.app.twitch_categories.set_enabled(row.get_active())
+
+    def _open_mappings(self, _button) -> None:
+        TwitchCategoryMappingsDialog(self, self.app).present()
 
     # ---------- linking ----------
 
@@ -304,4 +367,303 @@ class TwitchSettingsDialog(Adw.Window):
         """
         self._cancel.set()
         self.app.bus.unsubscribe("twitch.state", self._on_twitch_state)
+        self.app.bus.unsubscribe(STATE_TOPIC, self._on_automatic_state)
+        return False
+
+
+class TwitchCategoryMappingsDialog(Adw.Window):
+    """Saved Steam AppID → Twitch category choices, plus the pending game."""
+
+    def __init__(self, parent, app) -> None:
+        super().__init__(
+            transient_for=parent,
+            modal=True,
+            title="Twitch game mappings",
+            default_width=620,
+            default_height=540,
+        )
+        self.app = app
+        self._rows: list[Gtk.Widget] = []
+        self._closed = False
+
+        view = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        self.add_button = Gtk.Button(
+            icon_name="list-add-symbolic",
+            tooltip_text="Add game mapping",
+        )
+        self.add_button.connect("clicked", self._add)
+        header.pack_end(self.add_button)
+        view.add_top_bar(header)
+
+        page = Adw.PreferencesPage()
+        self.group = Adw.PreferencesGroup(
+            title="Steam games",
+            description=(
+                "Each choice is stored by Steam AppID and Twitch category ID, "
+                "so it stays exact and can travel in an exported configuration."
+            ),
+        )
+        page.add(self.group)
+        view.set_content(page)
+        self.set_content(view)
+        app.bus.subscribe(STATE_TOPIC, self._on_state)
+        self.connect("close-request", self._on_close)
+        self._refresh()
+
+    def _on_state(self, _topic, _data) -> None:
+        GLib.idle_add(self._refresh)
+
+    def _refresh(self) -> bool:
+        if self._closed:
+            return False
+        for row in self._rows:
+            self.group.remove(row)
+        self._rows.clear()
+
+        mappings = self.app.config.twitch.category_mappings
+        state = self.app.twitch_categories.snapshot()
+        if state.pending_appid and state.pending_appid not in mappings:
+            row = Adw.ActionRow(
+                title=state.pending_name,
+                subtitle="Detected now · choose its Twitch category",
+            )
+            choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+            choose.add_css_class("suggested-action")
+            choose.connect("clicked", self._edit, state.pending_appid)
+            row.add_suffix(choose)
+            row.set_activatable_widget(choose)
+            self._append(row)
+
+        def game_name(appid: str) -> str:
+            found = steam.game(appid)
+            return found.name if found is not None else f"Steam AppID {appid}"
+
+        for appid, mapping in sorted(
+            mappings.items(), key=lambda item: game_name(item[0]).casefold()
+        ):
+            row = Adw.ActionRow(
+                title=game_name(appid),
+                subtitle=mapping.category_name,
+            )
+            edit = Gtk.Button(
+                icon_name="document-edit-symbolic",
+                tooltip_text="Edit mapping",
+                valign=Gtk.Align.CENTER,
+            )
+            edit.connect("clicked", self._edit, appid)
+            remove = Gtk.Button(
+                icon_name="user-trash-symbolic",
+                tooltip_text="Remove mapping",
+                valign=Gtk.Align.CENTER,
+            )
+            remove.add_css_class("destructive-action")
+            remove.connect("clicked", self._confirm_remove, appid, game_name(appid))
+            row.add_suffix(edit)
+            row.add_suffix(remove)
+            row.set_activatable_widget(edit)
+            self._append(row)
+
+        if not self._rows:
+            self._append(Adw.ActionRow(
+                title="No game mappings yet",
+                subtitle=(
+                    "Exact Steam and Twitch names are remembered automatically."
+                ),
+            ))
+        games = steam.installed_games()
+        self.add_button.set_sensitive(bool(games) and self.app.twitch.linked)
+        return False
+
+    def _append(self, row: Gtk.Widget) -> None:
+        self._rows.append(row)
+        self.group.add(row)
+
+    def _add(self, _button) -> None:
+        state = self.app.twitch_categories.snapshot()
+        self._open_editor(state.pending_appid)
+
+    def _edit(self, _button, appid: str) -> None:
+        self._open_editor(appid)
+
+    def _open_editor(self, appid: str = "") -> None:
+        TwitchCategoryMappingDialog(
+            self,
+            self.app,
+            appid=appid,
+            on_saved=self._refresh,
+        ).present()
+
+    def _confirm_remove(self, _button, appid: str, name: str) -> None:
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Remove this mapping?",
+            body=(
+                f"{name} will wait for a new Twitch category choice the next "
+                "time it is detected."
+            ),
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("remove", "Remove")
+        dialog.set_response_appearance(
+            "remove", Adw.ResponseAppearance.DESTRUCTIVE
+        )
+        dialog.connect("response", self._remove_response, appid)
+        dialog.present()
+
+    def _remove_response(self, _dialog, response: str, appid: str) -> None:
+        if response != "remove":
+            return
+        self.app.twitch_categories.remove_mapping(appid)
+        self._refresh()
+
+    def _on_close(self, *_args) -> bool:
+        self._closed = True
+        self.app.bus.unsubscribe(STATE_TOPIC, self._on_state)
+        return False
+
+
+class TwitchCategoryMappingDialog(Adw.Window):
+    """Pick one installed Steam game and one confirmed Twitch category."""
+
+    def __init__(self, parent, app, *, appid: str = "", on_saved=None) -> None:
+        super().__init__(
+            transient_for=parent,
+            modal=True,
+            title="Game category mapping",
+            default_width=520,
+            default_height=360,
+        )
+        self.app = app
+        self._on_saved = on_saved
+        self._closed = False
+        self._games = list(steam.installed_games())
+        mapping = app.config.twitch.category_mappings.get(appid)
+        if appid and all(game.appid != appid for game in self._games):
+            self._games.insert(
+                0,
+                steam.SteamGame(
+                    appid=appid,
+                    name=f"Steam AppID {appid}",
+                    last_played=0,
+                    library=Path(),
+                ),
+            )
+
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(
+            title="Association",
+            description=(
+                "The Twitch value must be chosen from its suggestions. This "
+                "prevents a similarly named game from being selected on air."
+            ),
+        )
+        self.game = Adw.ComboRow(title="Steam game")
+        self.game.set_model(Gtk.StringList.new([item.name for item in self._games]))
+        selected = next(
+            (index for index, item in enumerate(self._games) if item.appid == appid),
+            0,
+        )
+        self.game.set_selected(selected)
+        group.add(self.game)
+
+        category_row = Adw.ActionRow(title="Twitch category")
+        self.category = Gtk.Entry(
+            text=mapping.category_name if mapping is not None else "",
+            width_chars=28,
+            hexpand=True,
+            valign=Gtk.Align.CENTER,
+            placeholder_text="Start typing a game category",
+        )
+        category_row.add_suffix(self.category)
+        group.add(category_row)
+        if app.twitch.linked:
+            self.category._completion = _CompletionPopup(
+                self.category,
+                lambda text: app.twitch.search_categories(text, 8),
+                app.twitch.box_art,
+            )
+        page.add(group)
+
+        actions = Adw.PreferencesGroup()
+        self.save_button = Gtk.Button(label="Save mapping", margin_top=6)
+        self.save_button.add_css_class("suggested-action")
+        self.save_button.connect("clicked", self._save)
+        actions.add(self.save_button)
+        self.status = Gtk.Label(
+            margin_top=8,
+            wrap=True,
+            justify=Gtk.Justification.CENTER,
+        )
+        self.status.add_css_class("dim-label")
+        actions.add(self.status)
+        page.add(actions)
+        view.set_content(page)
+        self.set_content(view)
+
+        self.save_button.set_sensitive(bool(self._games) and app.twitch.linked)
+        self.connect("close-request", self._on_close)
+        if not app.twitch.linked:
+            self.status.set_label("Connect a Twitch account before choosing a category.")
+        elif not self._games:
+            self.status.set_label("No installed Steam games were found.")
+
+    def _save(self, _button) -> None:
+        selected = self.game.get_selected()
+        if not 0 <= selected < len(self._games):
+            self.status.set_label("Choose an installed Steam game.")
+            return
+        wanted = self.category.get_text().strip()
+        if not wanted:
+            self.status.set_label("Choose a category offered by Twitch.")
+            return
+        appid = self._games[selected].appid
+        self.save_button.set_sensitive(False)
+        self.game.set_sensitive(False)
+        self.category.set_sensitive(False)
+        self.status.set_label("Checking the category with Twitch…")
+        threading.Thread(
+            target=self._resolve,
+            args=(appid, wanted),
+            daemon=True,
+            name="twitch-category-mapping",
+        ).start()
+
+    def _resolve(self, appid: str, wanted: str) -> None:
+        try:
+            category = self.app.twitch.exact_category(wanted)
+            if category is None:
+                raise ValueError(
+                    "Pick an exact category from the Twitch suggestions."
+                )
+        except (TwitchError, ValueError) as error:
+            GLib.idle_add(self._failed, str(error))
+            return
+        GLib.idle_add(self._resolved, appid, category.id, category.name)
+
+    def _failed(self, message: str) -> bool:
+        if self._closed:
+            return False
+        self.save_button.set_sensitive(True)
+        self.game.set_sensitive(True)
+        self.category.set_sensitive(True)
+        self.status.set_label(message or "Twitch could not check that category.")
+        return False
+
+    def _resolved(self, appid: str, category_id: str, name: str) -> bool:
+        if self._closed:
+            return False
+        try:
+            self.app.twitch_categories.set_mapping(appid, category_id, name)
+        except ValueError as error:
+            return self._failed(str(error))
+        if self._on_saved is not None:
+            self._on_saved()
+        self.close()
+        return False
+
+    def _on_close(self, *_args) -> bool:
+        self._closed = True
         return False

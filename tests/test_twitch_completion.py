@@ -75,6 +75,7 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(
             [c.name for c in found], ["Just Chatting", "Just Dance"]
         )
+        self.assertEqual([c.id for c in found], ["1", "2"])
 
     def test_it_asks_twitch_for_what_was_typed(self) -> None:
         self.answers = [{"data": []}]

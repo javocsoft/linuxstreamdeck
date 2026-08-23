@@ -13,6 +13,7 @@ import logging
 from ..core.actions import REGISTRY, Action, Param, apply_default_icons, register
 from ..core.audio import SUPPORTED_AUDIO_EXTENSIONS
 from . import attention, events
+from .auto_category import COMMAND_TOPIC
 from .client import ANNOUNCEMENT_COLORS, COMMERCIAL_LENGTHS, uptime_seconds
 from .http import TwitchError
 
@@ -278,7 +279,39 @@ class SetCategory(Action):
                 "from the suggestions."
             )
         matched = _client(ctx).set_category(wanted)
+        # A deliberate category choice wins for as long as the same detected
+        # game remains open.  The next game transition resumes automation.
+        ctx.bus.emit(COMMAND_TOPIC, command="manual")
         ctx.bus.emit("status", text=f"Twitch category set to «{matched}»")
+
+
+@register
+class ToggleAutomaticCategory(Action):
+    id = "twitch.auto_category"
+    twitch_scope = "channel:manage:broadcast"
+    name = "Toggle automatic category"
+    category = CAT_TWITCH
+    description = (
+        "Enable, pause, or resume automatic Twitch category changes from the "
+        "Steam game detected while OBS is streaming."
+    )
+
+    def execute(self, ctx, _params):
+        manager = getattr(getattr(ctx, "controller", None), "twitch_categories", None)
+        if manager is None:
+            raise TwitchError("Automatic Twitch categories are not available")
+        ctx.bus.emit(COMMAND_TOPIC, command="toggle")
+
+    def feedback(self, ctx, _params):
+        manager = getattr(getattr(ctx, "controller", None), "twitch_categories", None)
+        if manager is None:
+            return {"badge": "OFF"}
+        state = manager.snapshot()
+        if not state.enabled:
+            return {"badge": "OFF"}
+        if state.paused:
+            return {"badge": "PAUSE"}
+        return {"active": True, "badge": "AUTO", "color": "#263d32"}
 
 
 @register
@@ -752,6 +785,7 @@ apply_default_icons({
     "twitch.stats": "mdi:twitch",
     "twitch.set_title": "mdi:format-title",
     "twitch.set_category": "mdi:gamepad-variant",
+    "twitch.auto_category": "mdi:sync-circle",
     "twitch.clip": "mdi:movie-open-play",
     "twitch.marker": "mdi:bookmark-outline",
     "twitch.commercial": "mdi:currency-usd",

@@ -106,6 +106,13 @@ DEFAULT_CLOSE_ACTION = CLOSE_ACTION_TRAY
 # hand-edited configuration carrying something absurd into a request.
 MAX_URL_CHARS = 300
 
+# Automatic Twitch categories are portable configuration, not credentials.
+# AppIDs and Twitch category IDs are deliberately bounded on load because the
+# file is user-editable and the mapping list is rendered in one dialog.
+MAX_TWITCH_CATEGORY_MAPPINGS = 500
+MAX_TWITCH_CATEGORY_ID_CHARS = 32
+MAX_TWITCH_CATEGORY_NAME_CHARS = 180
+
 DEFAULT_EDITOR_WIDTH = 440
 MIN_EDITOR_WIDTH = 380
 MAX_EDITOR_WIDTH = 1600
@@ -755,16 +762,28 @@ class AISettings:
 
 
 @dataclass
+class TwitchCategoryMapping:
+    category_id: str = ""
+    category_name: str = ""
+
+
+@dataclass
 class TwitchSettings:
     """What is worth persisting about the Twitch link.
 
-    Deliberately only the Client ID. The tokens themselves live in Secret
-    Service, exactly like the OBS password and the AI provider keys, so they
-    never reach `config.json`, its backup or a `.lsdconfig` export. A Client ID
-    is a public identifier and travels harmlessly.
+    The tokens themselves live in Secret Service, exactly like the OBS
+    password and the AI provider keys, so they never reach `config.json`, its
+    backup or a `.lsdconfig` export.  The Client ID, automatic-category policy
+    and Steam AppID to Twitch category mappings are public identifiers and
+    travel harmlessly.
     """
 
     client_id: str = ""
+    automatic_category: bool = False
+    automatic_category_paused: bool = False
+    category_mappings: dict[str, TwitchCategoryMapping] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -955,8 +974,54 @@ class Config:
                     else False
                 ),
             )
+            raw_category_mappings = raw_twitch.get("category_mappings", {})
+            if not isinstance(raw_category_mappings, dict):
+                raw_category_mappings = {}
+            category_mappings: dict[str, TwitchCategoryMapping] = {}
+            for raw_appid, raw_mapping in list(
+                raw_category_mappings.items()
+            )[:MAX_TWITCH_CATEGORY_MAPPINGS]:
+                appid = str(raw_appid or "").strip()
+                if (
+                    not appid.isascii()
+                    or not appid.isdigit()
+                    or appid.startswith("0")
+                    or len(appid) > 10
+                    or not isinstance(raw_mapping, dict)
+                ):
+                    continue
+                category_id = str(
+                    raw_mapping.get("category_id", "") or ""
+                ).strip()[:MAX_TWITCH_CATEGORY_ID_CHARS]
+                category_name = str(
+                    raw_mapping.get("category_name", "") or ""
+                ).strip()[:MAX_TWITCH_CATEGORY_NAME_CHARS]
+                if not category_id.isascii() or not category_id.isdigit():
+                    continue
+                if not category_name:
+                    continue
+                category_mappings[appid] = TwitchCategoryMapping(
+                    category_id=category_id,
+                    category_name=category_name,
+                )
             twitch = TwitchSettings(
-                client_id=str(raw_twitch.get("client_id", "") or "").strip()
+                client_id=str(raw_twitch.get("client_id", "") or "").strip(),
+                automatic_category=(
+                    raw_twitch.get("automatic_category", False)
+                    if isinstance(
+                        raw_twitch.get("automatic_category", False), bool
+                    )
+                    else False
+                ),
+                automatic_category_paused=(
+                    raw_twitch.get("automatic_category_paused", False)
+                    if isinstance(
+                        raw_twitch.get("automatic_category_paused", False),
+                        bool,
+                    )
+                    else False
+                ),
+                category_mappings=category_mappings,
             )
             home_assistant = HomeAssistantSettings(
                 base_url=str(

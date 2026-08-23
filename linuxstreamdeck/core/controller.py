@@ -277,6 +277,7 @@ class DeckController:
         deck: DeckManager,
         twitch=None,
         home_assistant=None,
+        twitch_categories=None,
     ) -> None:
         self.config = config
         self.bus = bus
@@ -284,6 +285,7 @@ class DeckController:
         self.deck = deck
         self.twitch = twitch
         self.home_assistant = home_assistant
+        self.twitch_categories = twitch_categories
         self.ctx = ActionContext(
             obs=obs, controller=self, bus=bus, twitch=twitch,
             home_assistant=home_assistant,
@@ -392,6 +394,7 @@ class DeckController:
         # Linking or losing a Twitch account changes which keys can work, and
         # therefore which of them are faded.
         bus.subscribe("twitch.state", lambda t, d: self.refresh())
+        bus.subscribe("twitch.auto_category", lambda t, d: self.refresh())
 
     # ---------- pages ----------
 
@@ -872,6 +875,8 @@ class DeckController:
         cfg = self.config.obs
         self.obs.configure(cfg.host, cfg.port, cfg.password)
         self.obs.reconnect_now()
+        if self.twitch_categories is not None:
+            self.twitch_categories.configuration_changed()
         profile = self.config.profile
         self.bus.emit(
             "profile.changed",

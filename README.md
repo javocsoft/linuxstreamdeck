@@ -157,9 +157,13 @@ on the same hardware as the scene switches.
   each answer does **not** cover. There is no "all good" — a board you read is
   honest, a green light would be a promise it cannot keep.
 - 💜 **Twitch on the deck** — see your viewer count, followers or stream uptime
-  without alt-tabbing, set the stream title and the category from a key, clip
-  the last few seconds, and drop a stream marker so you can find the good bit
-  later. Connecting is a six-character code you type at `twitch.tv/activate`:
+  without alt-tabbing, set the stream title and category from a key, or let
+  LinuxStreamDeck keep the category aligned with the Steam game you change to
+  while OBS is streaming. The automatic mode waits for one stable game, never
+  guesses between ambiguous matches, remembers exact Twitch categories and can
+  be paused from its own key. Clip the last few seconds, and drop a stream
+  marker so you can find the good bit later. Connecting is a six-character code
+  you type at `twitch.tv/activate`:
   no password, no browser plugin, nothing secret stored. Your tokens go in your
   desktop keyring, never into the configuration file or an export, and a key
   that needs an account you have not connected is faded rather than silently
@@ -247,7 +251,7 @@ on the same hardware as the scene switches.
 | Area | Actions |
 | --- | --- |
 | **On the key** | Viewers · followers · stream uptime · live/offline, refreshed while you work |
-| **Your stream** | Set the stream title · set the category, picked from live Twitch suggestions with box art |
+| **Your stream** | Set the stream title · set the category, picked from live Twitch suggestions with box art · automatically follow the Steam game detected while OBS is streaming · pause/resume that automation from a key |
 | **Moments** | Create a clip · create a stream marker |
 | **On air** | Start an ad break of a chosen length (Affiliates and Partners only) · raid another channel (or cancel it) · post a highlighted announcement in your chat |
 | **Do not miss it** | A key that lights up, shows who is waiting and for how long, plays a sound and can flash the whole deck: chat messages, new followers, subscriptions and raids |
@@ -270,6 +274,19 @@ appear with their box art; pick one. Text Twitch does not recognise is marked
 as you type and is saved as *no category at all*, so the key is plainly
 unconfigured rather than one that looks right and fails the first time you
 press it on air. A category set before this existed is left alone.
+
+**Automatic category changes are opt-in.** Open **Twitch account…**, enable
+**Automatically update Twitch category**, and LinuxStreamDeck watches for a
+stable Steam AppID only while OBS reports that it is streaming. An exact Twitch
+name is remembered automatically. A name that could resolve to the wrong game
+is left unchanged and appears under **Game mappings**, where you choose once
+from Twitch's real suggestions. A quiet desktop notification tells you when a
+category changes or needs that confirmation. Closing a game never clears the
+category, two games that are ambiguous are never guessed, and a manual category
+choice wins until a different game is detected. Add **Toggle automatic
+category** to a key when you want an immediate pause/resume control; its `AUTO`,
+`PAUSE` and `OFF` badges show the global state. AppIDs and category IDs travel
+in `.lsdconfig` exports, while Twitch tokens still never do.
 
 ### 🖥️ System and navigation actions
 
@@ -301,6 +318,10 @@ computer. A game key inherits its name and its real cover from Steam's local
 artwork cache; a custom label or icon still wins. Shared runtimes such as Proton
 and Steamworks Redistributables are kept out of the picker, and a missing game
 or Steam client fades the affected key instead of looking ready.
+When automatic Twitch categories are enabled it also reads the AppID carried by
+same-user Steam/Proton processes. It does not infer the game from a window title
+or from whichever application has focus, so changing to OBS or a browser cannot
+change the category.
 
 Turn on **Show what is playing** and a media key becomes a now-playing key:
 the album art fills it with the artist over the top, and a border marks it
@@ -862,6 +883,12 @@ the menu next to the profile selector, under **Twitch account…**.
 3. Approve the permissions. The dialog notices by itself and says who is
    connected.
 
+To follow game changes automatically, enable **Automatically update Twitch
+category** in the same dialog. **Game mappings** lists the exact Steam AppID →
+Twitch category associations and any detected game that needs confirmation.
+Exact names are learned without interrupting the game. For a quick broadcast
+override, configure the Twitch action **Toggle automatic category** on a key.
+
 Nothing secret is ever sent from your machine, and there is no password, no
 browser extension and no local server. LinuxStreamDeck asks only for the
 permissions its Twitch keys and live alerts use:
@@ -1159,7 +1186,7 @@ linuxstreamdeck/
 ├── device/        # physical deck, startup/saver/exit displays and key rendering
 ├── games/         # shared runtime plus eight pure game engines and renderers
 ├── obs/           # obs-websocket v5 client + full catalogue of OBS actions
-├── twitch/        # device-code authorization, Helix client and Twitch actions
+├── twitch/        # authorization, Helix/actions and automatic Steam categories
 ├── steam_actions.py # local installed-game, recent-game and Steam navigation actions
 ├── ui/            # GTK4/Libadwaita: window, editor, AI, OBS/Twitch/deck settings
 └── assets/        # icons plus one self-contained asset folder per built-in game

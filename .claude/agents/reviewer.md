@@ -228,7 +228,20 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    writes.
 23. **English-only.** Flag Spanish or accented text introduced in any versioned
    user-facing string, comment, log or document.
-24. **General correctness.** Report proven bugs, resource leaks and broken error
+24. **Automatic Twitch-category safety.** Keep the policy global, opt-in and
+   paused/resumed through one shared state. Detection must inspect same-user
+   Steam process AppIDs, accept only installed manifests, require a stable
+   candidate and refuse ambiguous multi-game sets; it must never infer from
+   focus or window titles. Process scans and Helix mutations may run only while
+   authorized, unpaused and `obs.outputs.streaming` is true. Persist public
+   AppID/category-ID mappings but never tokens; auto-save only strict exact
+   category matches and leave every near/ambiguous match for explicit user
+   choice. Network errors must retry with bounded back-off rather than becoming
+   mappings. A manual category change must win until the detected AppID changes,
+   including external changes observed only after the post-PATCH grace period.
+   Feedback and GTK callbacks must remain request-free, and shutdown must stop,
+   join and unsubscribe the manager before OBS and Twitch stop.
+25. **General correctness.** Report proven bugs, resource leaks and broken error
    handling beyond the specialist checklist.
 
 ## Output

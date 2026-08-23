@@ -439,6 +439,46 @@ class ActionRequestTests(ClientCase):
 
         self.assertEqual(matched, "Grand Theft Auto V")
 
+    def test_a_saved_category_id_is_applied_without_searching_again(self) -> None:
+        client = self.build(tokens=self.tokens())
+        client._tokens = self.tokens()
+        self.answers = [{}]
+
+        matched = client.set_category_id("490272", "Portal 2")
+
+        self.assertEqual(matched, "Portal 2")
+        self.assertEqual(self.requests[0]["method"], "PATCH")
+        self.assertEqual(self.requests[0]["body"], {"game_id": "490272"})
+        self.assertNotIn("search/categories", self.requests[0]["url"])
+        self.assertEqual(client.channel()["category_id"], "490272")
+
+    def test_a_pre_change_refresh_cannot_overwrite_a_saved_category(self) -> None:
+        client = self.build(tokens=self.tokens())
+        client._tokens = self.tokens()
+        client._channel = {"category_id": "old", "category": "Old"}
+        generation = client._channel_generation
+        self.answers = [
+            {},
+            {"data": []},
+            {"data": [{"game_id": "old", "game_name": "Old"}]},
+            {"data": []},
+            {"total": 0},
+        ]
+
+        client.set_category_id("490272", "Portal 2")
+        client._refresh_channel(generation)
+
+        self.assertEqual(client.channel()["category_id"], "490272")
+
+    def test_an_invalid_saved_category_id_never_reaches_twitch(self) -> None:
+        client = self.build(tokens=self.tokens())
+        client._tokens = self.tokens()
+
+        with self.assertRaises(TwitchError):
+            client.set_category_id("not-an-id", "Wrong")
+
+        self.assertEqual(self.requests, [])
+
     def test_a_category_nobody_has_is_reported_rather_than_guessed(self) -> None:
         client = self.build(tokens=self.tokens())
         client._tokens = self.tokens()

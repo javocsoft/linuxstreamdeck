@@ -207,11 +207,13 @@ Composition root is `app.py::LinuxStreamDeckApp`, which wires everything togethe
 and wraps a single-instance `Adw.Application`. Components communicate through a
 thread-safe **pub/sub `EventBus`**; UI never talks to the device or OBS directly.
 `LinuxStreamDeckApp` also owns shutdown, in a fixed order: status icon,
-controller workers, HID manager, OBS client. Controller workers must stop before
-the HID manager so no render is submitted to a closed device, and the deck must
-stop before OBS so nothing is left waiting on a request that can no longer be
-answered. The EventSub session stops after the deck and before the Twitch client whose
-requests it makes, for the same reason the deck stops before OBS.
+controller workers, automatic Twitch-category monitor, HID manager, OBS client.
+Controller workers must stop before the HID manager so no render is submitted
+to a closed device. The category monitor must stop before OBS and Twitch, whose
+state and requests it uses; the deck must stop before OBS so nothing is left
+waiting on a request that can no longer be answered. The EventSub session stops
+after the deck and before the Twitch client whose requests it makes, for the
+same reason the deck stops before OBS.
 `_on_shutdown` also sets `_shutting_down` *before* stopping the icon,
 so `hides_on_close()` cannot intercept a quit already in progress. It reads like
 tidy-uppable boilerplate, so it is pinned by `ShutdownOrderTests` in
@@ -223,8 +225,8 @@ closes HID, so no background work outlives application teardown.
 linuxstreamdeck/
 ├── __main__.py        Entry point; logging setup; `linuxstreamdeck` console script.
 ├── app.py             LinuxStreamDeckApp: builds config, credential stores, AI service,
-│                      EventBus, OBS client, deck/controller, MainWindow and the
-│                      status icon; app lifecycle and hide-on-close policy.
+│                      EventBus, OBS/Twitch clients, automatic category monitor,
+│                      deck/controller, MainWindow and status icon; app lifecycle.
 ├── basic_actions.py   System actions (clocks, audio, counter, mixer) plus page navigation.
 ├── web_actions.py     One generic HTTP endpoint action, with an optional value on the key.
 ├── light_actions.py   Elgato Key Light power, brightness and colour temperature.
@@ -262,7 +264,7 @@ linuxstreamdeck/
 │   ├── audio.py       Blocking local playback via GStreamer playbin; shutdown-aware.
 │   ├── autostart.py   XDG autostart entry: read/write/remove, hidden-start flag.
 │   ├── apps.py        Desktop applications: list, resolve, launch, find and close.
-│   ├── steam.py       Local libraries/manifests/artwork plus native/Flatpak Steam launch.
+│   ├── steam.py       Local libraries/manifests/artwork, running AppID detection and launch.
 │   ├── media.py       MPRIS transport (playerctl) and session volume (wpctl/pactl).
 │   ├── mixer.py       Per-application volume, mic mute and the default device (pactl).
 │   ├── soundboard.py  A null sink plus its monitor, so a sound key reaches the stream.
@@ -308,8 +310,9 @@ linuxstreamdeck/
 │   ├── auth.py        Device code flow, token refresh, validate and revoke.
 │   ├── client.py      TwitchClient: Helix requests plus one cached channel
 │   │                  snapshot that `feedback()` reads without ever blocking.
-│   └── actions.py     Viewers/followers/uptime on a key, title, category,
-│                      clip and stream marker.
+│   ├── auto_category.py Stable Steam detection, exact mappings, debounce and override policy.
+│   └── actions.py     Viewers/followers/uptime on a key, title/category controls,
+│                      automatic-category toggle, clip and stream marker.
 ├── ui/
 │   ├── window.py      MainWindow: key grid (virtual deck), header (profiles,
 │   │                  import/export, pages, deck display, brightness, OBS, About),
@@ -331,7 +334,7 @@ linuxstreamdeck/
 │   ├── reference_check.py Report and repoint keys OBS no longer resolves.
 │   ├── preflight.py   The pre-flight report in full sentences.
 │   ├── obs_settings.py OBS connection dialog (host/port/password).
-│   ├── twitch_settings.py Twitch account dialog: device code, link, unlink.
+│   ├── twitch_settings.py Twitch account, automatic category and mapping dialogs.
 │   ├── ha_settings.py Home Assistant dialog: address, token, and a check that both work.
 │   ├── screensaver_settings.py Screen saver and clean-exit display settings.
 │   └── profile_dialog.py New/edit profile dialog (name + description).
@@ -350,10 +353,12 @@ linuxstreamdeck/
 | `deck.disconnected` | — | Device removed. |
 | `deck.screensaver` | `active:bool, preview:bool, style:str` | Screen saver started/stopped; controller restores keys on stop. |
 | `obs.connected` / `obs.disconnected` | — | OBS websocket state. |
-| `obs.outputs` | `recording:bool, streaming:bool` | Immutable output-state snapshot for the automatic screen-saver policy. |
+| `obs.outputs` | `recording:bool, streaming:bool` | Immutable output-state snapshot for screen-saver suppression and automatic Twitch categories. |
 | `game.state` | `active:bool, game:str, name:str, phase:str, hint:str` | A built-in game took or released exclusive control; inactive payload strings are empty. |
 | `game.settings` | — | The active game's difficulty, sound choice or record changed and must be persisted. |
 | `twitch.state` | `linked:bool, login:str` | A Twitch account was linked, dropped or confirmed. |
+| `twitch.auto_category` | `enabled, paused, streaming, status, detected_*, pending_*, category_name` | The automatic category policy changed; repaint its key and refresh settings. |
+| `notification` | `id:str, title:str, body:str` | Show or replace one quiet desktop notification for background work. |
 | `twitch.live` | `connected:bool` | The EventSub session came up or went away. |
 | `obs.state` | `what:str` | Any OBS state change (drives key feedback). |
 | `page.changed` | `index:int, name:str` | Active page changed. |
@@ -895,6 +900,16 @@ the other installed client is a safe fallback. A per-URI two-second cooldown
 turns a double press into one launch. In the LinuxStreamDeck Flatpak, bounded
 `cat`/`find` and the client command go through `flatpak-spawn --host`, using the
 existing deliberate host permission rather than adding another sandbox hole.
+
+`running_games()` is the local signal used by automatic Twitch categories. It
+reads only same-user process environments and accepts `STEAM_COMPAT_APP_ID`,
+`SteamAppId` or `SteamGameId` when the numeric value also belongs to an indexed
+installed manifest. Native packages and AppImages enumerate `/proc`; the
+LinuxStreamDeck Flatpak asks host `ps` for PIDs and uses the existing bounded
+host-aware `cat` path for `environ`. Unreadable, malformed, non-Steam and unknown
+AppIDs are ignored. Never replace this with active-window titles: Wayland does
+not offer a reliable global foreground-window identity, and alt-tabbing to OBS
+must not look like a game change.
 
 ### Countdown timer and stopwatch
 
@@ -2579,7 +2594,9 @@ dialog, and emptying it puts the dialog back into asking for one — which
 `_client_id_help()` already switches its wording for. Tokens live in Secret
 Service through `TwitchTokenStore`,
 never in `Config`, `config.json`, its backup or a `.lsdconfig` export.
-`TwitchSettings` holds the Client ID and nothing else.
+`TwitchSettings` holds only public, portable state: the Client ID, whether
+automatic categories are enabled/paused and bounded Steam AppID → Twitch
+category ID/name mappings.
 
 **`TwitchTokenStore` is synchronous, unlike `SecretStore` and `ApiKeyStore`.**
 Its caller is not the GTK thread: the client reads and rewrites tokens from its
@@ -2620,6 +2637,43 @@ search ranking** — searching "Doom" also matches "Doom Eternal", and taking th
 first ranked result would quietly set the wrong game for anyone who typed the
 exact one. What Twitch matched is reported back in the status message, so a
 wrong guess is visible.
+
+**Automatic categories are an opt-in global policy, not key state.**
+`twitch/auto_category.py::AutomaticCategoryManager` listens to the immutable
+`obs.outputs` snapshot and does no process scan or Helix mutation unless the
+policy is enabled, unpaused, the account has `channel:manage:broadcast`, and OBS
+reports streaming. Recording alone never qualifies. One daemon worker samples
+`core.steam.running_games()` every four seconds, requires a selected AppID to
+remain stable for twelve seconds, and updates through
+`TwitchClient.set_category_id()` so an already-mapped transition performs no
+search and cannot choose a ranked near-match.
+
+Multiple games are deliberately asymmetric. One game is unambiguous; exactly
+one AppID newly appearing beside games already seen is the transition; an
+initial or otherwise ambiguous set leaves Twitch untouched. Closing the game
+never clears the category. A missing mapping runs one strict exact-name Twitch
+search: an exact result is saved automatically, while no exact result becomes a
+pending choice in **Game mappings** and is not searched again during that game
+session. Network failure is retryable with bounded exponential back-off and
+must never be turned into a pending/manual choice.
+
+Mappings persist both the Twitch ID and display name below `TwitchSettings` and
+therefore travel in `.lsdconfig`; tokens still do not. UI mutations and exact
+matches save on the EventBus-dispatched GTK thread. The mapping editor reuses
+the off-thread category completion, then resolves the final text strictly: a
+ranked approximate result is acceptable for the deliberate `Set category` key,
+never for unattended automation. `twitch.auto_category` is the optional deck
+action: first press enables the global policy, later presses pause/resume it,
+and feedback is `OFF`, `PAUSE` or active `AUTO`.
+
+A successful manual `twitch.set_category` marks the currently detected AppID
+as overridden; automation resumes only when another game is selected. Changes
+made outside LinuxStreamDeck are noticed from the cached channel `category_id`
+after a propagation grace period and receive the same treatment. Never compare
+the stale snapshot immediately after our own PATCH or the old category will be
+misread as a manual override. The manager stops after controller workers and
+before HID/OBS/Twitch shutdown, joins its detector thread, and unsubscribes all
+three bus handlers.
 
 `ui/steps.py::_CompletionPopup` drives it, and none of it is about suggestions:
 
@@ -3189,7 +3243,8 @@ and the password is session-only. OpenAI and Claude API keys are also stored onl
 in Secret Service, under separate provider identities; AI preferences in config
 never contain either key. The Twitch access and refresh tokens follow the same
 rule under their own schema, as one JSON item so a renewal replaces both
-together; `TwitchSettings` in config holds only the public Client ID. The Home
+together; `TwitchSettings` in config holds only public state: the Client ID,
+automatic-category policy and Steam AppID → Twitch category mappings. The Home
 Assistant long-lived access token is the fourth, under its own schema as one
 plain string, because nothing about it is ever renewed;
 `HomeAssistantSettings` holds only the server address, which travels with an
@@ -3621,7 +3676,8 @@ ignored and you will chase a ghost.
    `feedback()` — and keep both staleness bounds, so a blip keeps the last value
    while an outage blanks the key rather than showing a number that stopped
    being true. Keep tokens in Secret Service and out of `Config`, `config.json`,
-   its backup and every export; only the public Client ID may travel. Keep the
+   its backup and every export; only the public Client ID and automatic-category
+   policy/mappings may travel. Keep the
    poll loop matching Twitch's device-flow **code** through `_normalize()`, since
    the status code alone cannot tell "not yet" from "no" and the exact spelling
    already broke the flow once; keep `slow_down` a back-off rather than a
@@ -3685,6 +3741,23 @@ ignored and you will chase a ghost.
    before HID shutdown. Exit, disconnect and failure must restore the configured
    page without resurrecting a delayed report overlay.
 
+29. **Automatic Twitch categories may observe, but never guess.** Keep process
+   detection local, same-user and AppID-based, and accept only AppIDs that also
+   resolve to installed Steam manifests. Never infer a game from focus or a
+   window title. Scan and call Twitch only while the global policy is enabled,
+   unpaused, authorized and `obs.outputs.streaming` is true; recording is not a
+   Twitch stream. Preserve the twelve-second stable candidate, the one-new-AppID
+   transition rule and the ambiguous-set refusal. Closing a game keeps the last
+   category. Store stable Twitch IDs with their names, auto-save only strict
+   exact-name matches and leave every other title pending for the user; a
+   network error retries with back-off and is not an ambiguous match. A manual
+   category wins until the detected AppID changes, including an external change
+   observed after the post-PATCH grace period. Keep the policy global and its
+   toggle key a view/control of that same state, never a per-key copy. Stop and
+   join `AutomaticCategoryManager` before OBS and Twitch, and keep its state
+   events repaint-only: action feedback and the GTK thread must never perform a
+   process scan or Helix request.
+
 ---
 
 ## 6. Safe local experimentation
@@ -3693,7 +3766,8 @@ ignored and you will chase a ghost.
 unless `LSD_CONFIG_DIR` is set. Any script that exercises code calling `save()`
 (e.g. `set_page`, `set_profile`, `add_profile`, `add_page`, `rename_page`,
 `paste_key`, `clear_key`, brightness, screen-saver or exit-display changes,
-game lobby choices/high scores, saving a key) will **overwrite the user's real
+game lobby choices/high scores, Twitch automatic-category settings/mappings,
+saving a key) will **overwrite the user's real
 config** — this has happened and
 lost real keys and settings.
 `Config.import_bundle()` also saves a replacement configuration and writes imported

@@ -186,6 +186,41 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn(str(missing), run.call_args.args[0])
 
 
+class RunningGameTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.proc = Path(self.temporary.name)
+        self.games = (
+            steam.SteamGame("100", "Portal 2", 0, Path("/games")),
+            steam.SteamGame("200", "Doom", 0, Path("/games")),
+        )
+
+    def _process(self, pid: str, *values: bytes) -> None:
+        folder = self.proc / pid
+        folder.mkdir()
+        (folder / "environ").write_bytes(b"\0".join(values) + b"\0")
+
+    def test_native_and_proton_environment_ids_find_installed_games(self) -> None:
+        self._process("10", b"PATH=/usr/bin", b"SteamAppId=100")
+        self._process("20", b"STEAM_COMPAT_APP_ID=200", b"WINEPREFIX=/tmp/p")
+
+        found = steam.running_games(proc_root=self.proc, games=self.games)
+
+        self.assertEqual([game.appid for game in found], ["200", "100"])
+
+    def test_unknown_invalid_and_duplicate_processes_are_ignored(self) -> None:
+        self._process("10", b"SteamAppId=100")
+        self._process("11", b"SteamGameId=100")
+        self._process("12", b"SteamAppId=999")
+        self._process("13", b"SteamAppId=not-a-game")
+        self._process("14", b"PATH=/usr/bin")
+
+        found = steam.running_games(proc_root=self.proc, games=self.games)
+
+        self.assertEqual([game.appid for game in found], ["100"])
+
+
 class ArtworkTests(unittest.TestCase):
     def test_local_portrait_art_becomes_a_square_cached_key_image(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

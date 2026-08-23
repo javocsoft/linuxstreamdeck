@@ -392,6 +392,9 @@ class ShutdownOrderTests(unittest.TestCase):
             controller=SimpleNamespace(
                 shutdown=lambda: calls.append("controller")
             ),
+            twitch_categories=SimpleNamespace(
+                stop=lambda: calls.append("twitch-categories")
+            ),
             deck=SimpleNamespace(stop=lambda: calls.append("deck")),
             obs=SimpleNamespace(stop=lambda: calls.append("obs")),
             events=SimpleNamespace(stop=lambda: calls.append("events")),
@@ -406,7 +409,11 @@ class ShutdownOrderTests(unittest.TestCase):
         shutdown(app, None)
 
         self.assertEqual(
-            calls, ["tray", "controller", "deck", "obs", "events", "twitch"]
+            calls,
+            [
+                "tray", "controller", "twitch-categories", "deck", "obs",
+                "events", "twitch",
+            ],
         )
 
     def test_shutdown_marks_the_application_as_stopping_first(self) -> None:
@@ -429,7 +436,11 @@ class ShutdownOrderTests(unittest.TestCase):
         shutdown(app, None)
 
         self.assertEqual(
-            calls, ["controller", "deck", "obs", "events", "twitch"]
+            calls,
+            [
+                "controller", "twitch-categories", "deck", "obs", "events",
+                "twitch",
+            ],
         )
 
     def test_the_status_icon_is_dropped_so_it_cannot_be_stopped_twice(
