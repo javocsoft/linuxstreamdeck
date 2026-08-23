@@ -116,8 +116,10 @@ on the same hardware as the scene switches.
 - ✨ **Physical deck startup animation** — a newly connected deck wakes with a
   short full-deck sequence and spells its name across the keys, using the
   longest form that fits the grid, before loading your configured page.
-- 🔌 **Auto-reconnect & hotplug** — connects to OBS on its own and picks up the deck when
-  you plug it in. Adapts to the deck's own key layout — Mini, Original/MK.2, XL,
+- 🔌 **Auto-reconnect & hotplug** — connects to OBS on its own, picks up
+  the deck when you plug it in and reopens a stale HID connection after the
+  computer resumes from sleep. Adapts to the deck's own key layout — Mini,
+  Original/MK.2, XL,
   Neo or Stream Deck + — and lays the screen savers, startup sequence and exit
   image out across its real grid. One deck at a time: with several connected it
   uses the first and tells you so in the status bar. The Pedal has no key

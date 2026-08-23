@@ -302,6 +302,63 @@ class OpenFailureLoggingTests(unittest.TestCase):
         self.assertIn("exc_info=True", opening)
 
 
+class DeckHealthTests(unittest.TestCase):
+    """USB presence and a usable HID handle are separate after system resume."""
+
+    class Device:
+        def __init__(self, *, opened: bool, connected: bool) -> None:
+            self.opened = opened
+            self.present = connected
+            self.connected_calls = 0
+
+        def is_open(self) -> bool:
+            return self.opened
+
+        def connected(self) -> bool:
+            self.connected_calls += 1
+            return self.present
+
+    def setUp(self) -> None:
+        self.manager = DeckManager(EventBus())
+
+    def test_an_open_enumerated_device_is_alive(self) -> None:
+        self.manager.deck = self.Device(opened=True, connected=True)
+
+        self.assertTrue(self.manager._alive())
+
+    def test_a_closed_handle_is_dead_even_when_usb_still_enumerates(self) -> None:
+        deck = self.Device(opened=False, connected=True)
+        self.manager.deck = deck
+
+        self.assertFalse(self.manager._alive())
+        # The cheap handle test short-circuits before another USB enumeration.
+        self.assertEqual(deck.connected_calls, 0)
+
+    def test_an_open_handle_is_dead_when_the_usb_path_disappears(self) -> None:
+        self.manager.deck = self.Device(opened=True, connected=False)
+
+        self.assertFalse(self.manager._alive())
+
+    def test_the_monitor_reopens_a_closed_handle_in_the_same_pass(self) -> None:
+        self.manager.deck = self.Device(opened=False, connected=True)
+        calls = []
+
+        def close(*, emit: bool) -> None:
+            calls.append(("close", emit))
+            self.manager.deck = None
+
+        def reopen() -> None:
+            calls.append(("open", True))
+            self.manager._stop.set()
+            self.manager._monitor_wakeup.set()
+
+        self.manager._close = close
+        self.manager._try_open = reopen
+        self.manager._scan_loop()
+
+        self.assertEqual(calls, [("close", True), ("open", True)])
+
+
 class StartupTitleLayoutTests(unittest.TestCase):
     """The name is spread one character per key, so it depends on the grid."""
 

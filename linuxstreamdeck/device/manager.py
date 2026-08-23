@@ -13,6 +13,7 @@ import time
 from io import BytesIO
 
 from PIL import Image
+from StreamDeck.Transport.Transport import TransportError
 
 from ..core.config import (
     DEFAULT_SCREENSAVER,
@@ -182,6 +183,11 @@ class DeckManager:
         self._reported_failure = ""
         self._lock = threading.Lock()   # HID writes are not reentrant
         self._stop = threading.Event()
+        # Wakes the hotplug loop before its normal polling interval. A handle
+        # can die while the USB path remains present after system resume, so a
+        # failed write must be able to request a fresh open immediately.
+        self._monitor_wakeup = threading.Event()
+        self._reconnect_requested = threading.Event()
         self._thread: threading.Thread | None = None
         self._screensaver_thread: threading.Thread | None = None
         self._screensaver_lock = threading.Lock()
@@ -228,6 +234,8 @@ class DeckManager:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._monitor_wakeup.clear()
+        self._reconnect_requested.clear()
         self._screensaver_wakeup.clear()
         with self._screensaver_lock:
             self._last_activity = time.monotonic()
@@ -246,6 +254,7 @@ class DeckManager:
 
     def stop(self) -> None:
         self._stop.set()
+        self._monitor_wakeup.set()
         self._screensaver_wakeup.set()
         screen_thread, self._screensaver_thread = self._screensaver_thread, None
         if (
@@ -263,12 +272,21 @@ class DeckManager:
             try:
                 if self.deck is None:
                     self._try_open()
-                elif not self._alive():
-                    log.info("Stream Deck disconnected")
+                elif self._reconnect_requested.is_set() or not self._alive():
+                    if self._reconnect_requested.is_set():
+                        log.info("Stream Deck transport failed; reconnecting")
+                    else:
+                        log.info("Stream Deck disconnected")
                     self._close(emit=True)
+                    # A resume commonly leaves the device present with only
+                    # its old handle invalid. Reopen in this same pass instead
+                    # of adding a full polling interval to recovery.
+                    if not self._stop.is_set():
+                        self._try_open()
             except Exception:
                 log.exception("Error while scanning for devices")
-            self._stop.wait(SCAN_SECONDS)
+            self._monitor_wakeup.wait(SCAN_SECONDS)
+            self._monitor_wakeup.clear()
 
     def _report_extra_devices(self, devices) -> None:
         """Say so when more than one deck is plugged in, since one is used.
@@ -402,13 +420,20 @@ class DeckManager:
                             exc_info=True,
                         )
                         dials = 0
-                self.deck = dev
+                touch_size = _touch_size(dev) if dials else DIAL_TOUCH_SIZE
+                # Publish a freshly opened device atomically with clearing the
+                # previous transport failure. Otherwise a render worker can
+                # fail this new handle in between those two writes and have
+                # its reconnect request erased here.
+                with self._lock:
+                    self._reconnect_requested.clear()
+                    self.deck = dev
+                    self.key_count = key_count
+                    self.columns = columns
+                    self.image_size = image_size
+                    self.dial_count = dials
+                    self.touch_size = touch_size
                 self._clear_open_failures()
-                self.key_count = key_count
-                self.columns = columns
-                self.image_size = image_size
-                self.dial_count = dials
-                self.touch_size = _touch_size(dev) if dials else DIAL_TOUCH_SIZE
                 self.record_activity()
                 log.info(
                     "Connected: %s (%d keys in %d columns, %sx%s)",
@@ -482,13 +507,40 @@ class DeckManager:
 
     def _alive(self) -> bool:
         try:
-            return bool(self.deck and self.deck.connected())
+            deck = self.deck
+            # `connected()` in python-elgato-streamdeck only checks whether the
+            # same HID path is still enumerated. After suspend/resume that path
+            # can remain while the reader has already closed its dead handle.
+            return bool(deck and deck.is_open() and deck.connected())
         except Exception:
             return False
+
+    def _request_reconnect(self, deck, operation: str, error: Exception) -> None:
+        """Turn one failed HID operation into one monitor reconnect request.
+
+        HID writers call this while holding `_lock`, so checking and setting
+        the event also bounds the warning to the first failure. The monitor is
+        responsible for closing the object and joining its reader; doing that
+        from a render worker while `_lock` is held would deadlock `_close()`.
+        """
+        if deck is not self.deck or self._reconnect_requested.is_set():
+            return
+        self._reconnect_requested.set()
+        self._monitor_wakeup.set()
+        self._screensaver_wakeup.set()
+        log.warning(
+            "Stream Deck HID %s failed: %s; reconnecting",
+            operation,
+            error,
+        )
 
     def _close(self, emit: bool, apply_exit_display: bool = False) -> None:
         with self._lock:
             deck, self.deck = self.deck, None
+            # The request belongs to the detached handle. Keeping it set when
+            # no physical deck can be reopened would also disable the virtual
+            # deck's manual screen-saver preview indefinitely.
+            self._reconnect_requested.clear()
             # No device means no encoders: leaving a stale count behind would
             # keep the touchscreen renderer drawing for hardware that is gone.
             had_dials, self.dial_count = self.dial_count, 0
@@ -590,6 +642,7 @@ class DeckManager:
             if (
                 deck is None
                 or not self.dial_count
+                or self._reconnect_requested.is_set()
                 or self._screensaver_active.is_set()
             ):
                 return
@@ -597,11 +650,23 @@ class DeckManager:
                 from StreamDeck.ImageHelpers import PILHelper
 
                 native = PILHelper.to_native_touchscreen_format(deck, image)
+            except Exception:
+                log.warning(
+                    "Could not prepare the touchscreen image",
+                    exc_info=True,
+                )
+                return
+            try:
                 deck.set_touchscreen_image(
                     native, 0, 0, image.width, image.height
                 )
-            except Exception as e:
-                log.warning("Failed writing the touchscreen: %s", e)
+            except TransportError as error:
+                self._request_reconnect(deck, "touchscreen write", error)
+            except Exception:
+                log.warning(
+                    "Could not write the touchscreen image",
+                    exc_info=True,
+                )
 
     def set_key_image(self, index: int, image: Image.Image) -> None:
         if self._screensaver_active.is_set():
@@ -611,26 +676,41 @@ class DeckManager:
             if (
                 deck is None
                 or index >= self.key_count
+                or self._reconnect_requested.is_set()
                 or self._screensaver_active.is_set()
             ):
                 return
             try:
                 from StreamDeck.ImageHelpers import PILHelper
+
                 native = PILHelper.to_native_key_format(deck, image)
+            except Exception:
+                log.warning(
+                    "Could not prepare key %d image",
+                    index,
+                    exc_info=True,
+                )
+                return
+            try:
                 deck.set_key_image(index, native)
-            except Exception as e:
-                log.warning("Failed writing key %d: %s", index, e)
+            except TransportError as error:
+                self._request_reconnect(deck, f"key {index} write", error)
+            except Exception:
+                log.warning("Could not write key %d image", index, exc_info=True)
 
     def set_brightness(self, pct: int) -> None:
         self.brightness = pct
         if self._screensaver_active.is_set():
             return
         with self._lock:
-            if self.deck is not None:
+            deck = self.deck
+            if deck is not None and not self._reconnect_requested.is_set():
                 try:
-                    self.deck.set_brightness(pct)
+                    deck.set_brightness(pct)
+                except TransportError as error:
+                    self._request_reconnect(deck, "brightness write", error)
                 except Exception:
-                    pass
+                    log.warning("Could not set deck brightness", exc_info=True)
 
     # ---------- display after exit ----------
 
@@ -828,6 +908,11 @@ class DeckManager:
         self,
         now: float,
     ) -> tuple[str, int, bool] | None:
+        # Stop physical animation as soon as its transport fails. Without this
+        # guard it retries every frame and can rotate the log several times
+        # before a resumed device is reopened.
+        if self._reconnect_requested.is_set():
+            return None
         with self._screensaver_lock:
             # A game owns both input and pixels. Unlike OBS suppression, it
             # must also stop a settings dialog that was already open from
@@ -854,13 +939,41 @@ class DeckManager:
     def _show_screensaver_frame(self, frame: ScreenSaverFrame) -> None:
         with self._lock:
             deck = self.deck
-            if deck is not None and self._screensaver_active.is_set():
+            if (
+                deck is not None
+                and not self._reconnect_requested.is_set()
+                and self._screensaver_active.is_set()
+            ):
+                physical_ready = True
                 try:
                     from StreamDeck.ImageHelpers import PILHelper
-
-                    if frame.brightness != self._screensaver_brightness:
+                except Exception:
+                    log.warning(
+                        "Could not load the screen saver image converter",
+                        exc_info=True,
+                    )
+                    physical_ready = False
+                if (
+                    physical_ready
+                    and frame.brightness != self._screensaver_brightness
+                ):
+                    try:
                         deck.set_brightness(frame.brightness)
                         self._screensaver_brightness = frame.brightness
+                    except TransportError as error:
+                        self._request_reconnect(
+                            deck,
+                            "screen saver brightness write",
+                            error,
+                        )
+                        physical_ready = False
+                    except Exception:
+                        log.warning(
+                            "Could not set screen saver brightness",
+                            exc_info=True,
+                        )
+                        physical_ready = False
+                if physical_ready:
                     for index, image in enumerate(frame.images):
                         if (
                             self._stop.is_set()
@@ -868,10 +981,31 @@ class DeckManager:
                             or not self._screensaver_active.is_set()
                         ):
                             break
-                        native = PILHelper.to_native_key_format(deck, image)
-                        deck.set_key_image(index, native)
-                except Exception as error:
-                    log.warning("Failed writing a screen saver frame: %s", error)
+                        try:
+                            native = PILHelper.to_native_key_format(deck, image)
+                        except Exception:
+                            log.warning(
+                                "Could not prepare screen saver key %d image",
+                                index,
+                                exc_info=True,
+                            )
+                            break
+                        try:
+                            deck.set_key_image(index, native)
+                        except TransportError as error:
+                            self._request_reconnect(
+                                deck,
+                                f"screen saver key {index} write",
+                                error,
+                            )
+                            break
+                        except Exception:
+                            log.warning(
+                                "Could not write screen saver key %d image",
+                                index,
+                                exc_info=True,
+                            )
+                            break
         if (
             not self._stop.is_set()
             and not self._screensaver_wakeup.is_set()
@@ -885,11 +1019,18 @@ class DeckManager:
     def _restore_brightness(self) -> None:
         self._screensaver_brightness = None
         with self._lock:
-            if self.deck is not None:
+            deck = self.deck
+            if deck is not None and not self._reconnect_requested.is_set():
                 try:
-                    self.deck.set_brightness(self.brightness)
+                    deck.set_brightness(self.brightness)
+                except TransportError as error:
+                    self._request_reconnect(
+                        deck,
+                        "brightness restore",
+                        error,
+                    )
                 except Exception:
-                    pass
+                    log.warning("Could not restore deck brightness", exc_info=True)
 
 
 def _to_png_bytes(image: Image.Image) -> bytes:

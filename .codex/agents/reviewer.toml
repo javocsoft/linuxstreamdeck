@@ -98,6 +98,14 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    `_report_extra_devices()` / `_note_open_failure()` must not repeat their
    status message on every scan. A device that fails `_is_visual()` (such as
    the Pedal) must be refused through `_reject_device()` rather than opened.
+   After suspend/resume, device health must require both an open HID handle and
+   an enumerated path. Only a real `TransportError` from a physical writer may
+   request reconnection; conversion and programming errors must retain their
+   traceback without causing a reconnect loop. That request must wake the
+   monitor, stop further writes to the failed handle, detach it and reopen in
+   the same scan pass. Clear it when detaching and publish a replacement
+   atomically under the HID lock so recovery cannot erase a newer failure or
+   suppress the virtual deck's manual screen-saver preview indefinitely.
 15. **Page navigation compatibility.** Only `nav.page.next`,
    `nav.page.previous` and `nav.page.go` may be registered or exposed to AI.
    `KeyConfig.from_dict()` must migrate legacy `nav.page` actions in single,

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import ImageChops, ImageStat
+from StreamDeck.Transport.Transport import TransportError
 
 from linuxstreamdeck.core.config import (
     DEFAULT_SCREENSAVER,
@@ -782,6 +783,145 @@ class ScreenSaverRuntimeTests(unittest.TestCase):
         self.manager._screensaver_active.clear()
         self.manager._restore_brightness()
         self.assertEqual(deck.brightness[-1], self.manager.brightness)
+
+    def test_a_hid_failure_stops_frames_and_requests_one_reconnect(self) -> None:
+        class FailedDeck:
+            def __init__(self) -> None:
+                self.writes = 0
+
+            def set_brightness(self, _value) -> None:
+                self.writes += 1
+                raise TransportError("No HID device")
+
+        deck = FailedDeck()
+        self.manager.deck = deck
+        self.manager._screensaver_active.set()
+        frame = screensaver_frame(
+            "orbital_core",
+            2.0,
+            2,
+            (8, 8),
+            41,
+            columns=2,
+        )
+
+        with self.assertLogs(
+            "linuxstreamdeck.device.manager",
+            level="WARNING",
+        ) as captured:
+            self.manager._show_screensaver_frame(frame)
+            self.manager._show_screensaver_frame(frame)
+
+        self.assertEqual(deck.writes, 1)
+        self.assertTrue(self.manager._reconnect_requested.is_set())
+        self.assertTrue(self.manager._monitor_wakeup.is_set())
+        self.assertTrue(self.manager._screensaver_wakeup.is_set())
+        self.assertIsNone(self.manager._screensaver_selection(time.monotonic()))
+        self.assertEqual(
+            sum("reconnecting" in line for line in captured.output),
+            1,
+        )
+        self.manager._screensaver_active.clear()
+
+    def test_an_image_conversion_failure_does_not_reopen_the_device(self) -> None:
+        class Deck:
+            writes = 0
+
+            def set_key_image(self, _index, _image) -> None:
+                self.writes += 1
+
+        deck = Deck()
+        self.manager.deck = deck
+        image = screensaver_frame(
+            "orbital_core",
+            2.0,
+            1,
+            (8, 8),
+            41,
+            columns=1,
+        ).images[0]
+
+        with (
+            patch(
+                "StreamDeck.ImageHelpers.PILHelper.to_native_key_format",
+                side_effect=ValueError("malformed image"),
+            ),
+            self.assertLogs(
+                "linuxstreamdeck.device.manager",
+                level="WARNING",
+            ),
+        ):
+            self.manager.set_key_image(0, image)
+
+        self.assertFalse(self.manager._reconnect_requested.is_set())
+        self.assertEqual(deck.writes, 0)
+
+    def test_a_physical_conversion_failure_keeps_the_virtual_frame(self) -> None:
+        class Deck:
+            def set_brightness(self, _value) -> None:
+                pass
+
+            def set_key_image(self, _index, _image) -> None:
+                pass
+
+        virtual_frames = []
+        self.bus.subscribe(
+            "ui.screensaver_frame",
+            lambda _topic, data: virtual_frames.append(data["images"]),
+        )
+        self.manager.deck = Deck()
+        self.manager._screensaver_active.set()
+        frame = screensaver_frame(
+            "orbital_core",
+            2.0,
+            2,
+            (8, 8),
+            41,
+            columns=2,
+        )
+
+        with (
+            patch(
+                "StreamDeck.ImageHelpers.PILHelper.to_native_key_format",
+                side_effect=ValueError("malformed image"),
+            ),
+            self.assertLogs(
+                "linuxstreamdeck.device.manager",
+                level="WARNING",
+            ),
+        ):
+            self.manager._show_screensaver_frame(frame)
+
+        self.assertFalse(self.manager._reconnect_requested.is_set())
+        self.assertEqual(len(virtual_frames), 1)
+        self.assertEqual(len(virtual_frames[0]), 2)
+        self.manager._screensaver_active.clear()
+
+    def test_detaching_a_failed_deck_restores_virtual_preview(self) -> None:
+        class DetachedDeck:
+            read_thread = None
+
+            def set_key_callback(self, _callback) -> None:
+                pass
+
+            def reset(self) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+        self.manager.deck = DetachedDeck()
+        self.manager._reconnect_requested.set()
+        self.manager.preview_screensaver("circuit_pulse", 42)
+        self.assertIsNone(self.manager._screensaver_selection(200.0))
+
+        self.manager._close(emit=False)
+
+        self.assertFalse(self.manager._reconnect_requested.is_set())
+        self.assertEqual(
+            self.manager._screensaver_selection(200.0),
+            ("circuit_pulse", 42, True),
+        )
 
 
 class ObsScreenSaverPolicyTests(unittest.TestCase):

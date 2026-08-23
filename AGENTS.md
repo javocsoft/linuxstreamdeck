@@ -377,6 +377,20 @@ scan runs every `SCAN_SECONDS` for as long as nothing is connected, and it never
 opens a device just to name it — a serial number needs an open handle, and
 opening a deck disturbs the USB bus (see §5.19).
 
+**USB presence is not device health.** After suspend/resume,
+python-elgato-streamdeck can still enumerate the same HID path after its reader
+has closed the stale handle. `_alive()` therefore requires both `is_open()` and
+`connected()`. A `TransportError` from a key, touchscreen, brightness or screen-
+saver write sets one bounded reconnect request and wakes the monitor immediately;
+image-conversion and other programming errors are logged with their traceback
+but must not masquerade as transport loss. The monitor detaches and closes the
+failed object, emits `deck.disconnected`, and tries `_try_open()` again in the
+same scan pass. Publishing the replacement handle and clearing the old request
+are atomic under the HID lock, so a fresh failure cannot be erased. Detaching
+also clears the request even when no hardware can be reopened: physical writes
+pause during recovery, but the virtual deck and its manual screen-saver preview
+remain usable.
+
 **Geometry comes from the device, never from a constant.** `_device_columns()`
 reads `key_layout()` and `DeckManager.columns` carries it to every full-deck
 renderer: `startup_frames()`, `screensaver_frame()` and `exit_image_tiles()` all
@@ -3408,6 +3422,15 @@ ignored and you will chase a ghost.
    advances both after the event-worker join to invalidate in-flight primes.
    On shutdown, signal the saver wakeup, join its thread before the monitor
    thread, and apply the clean-exit display before HID closes.
+
+   Treat suspend/resume transport loss separately from rendering failures.
+   Device health requires an open HID handle as well as an enumerated USB path;
+   a real `TransportError` from a writer must wake the monitor, stop further
+   writes to that handle and cause close/reopen in the same monitor pass. Do not
+   reconnect for image-conversion or arbitrary programming errors. Clear a
+   failed handle's request when detaching it so physical recovery never disables
+   virtual/manual preview, and publish a replacement handle atomically with the
+   request clear under the HID lock.
 
 16. **Never nest a built `GLib.Variant` inside a format string.** The dbusmenu
    reply is `(u(ia{sv}av))` and its layout is already a typed variant. Passing it

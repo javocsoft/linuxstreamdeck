@@ -76,6 +76,9 @@ Never trust a documentation claim without checking its source. Verify at least:
   their early-prime/live/disconnect-after-event-join lifecycle, plus the locked
   per-output generations that keep a stale request-socket response from
   overwriting a newer event-socket callback, consumed physical wake presses,
+  suspend/resume recovery that distinguishes an open handle from an enumerated
+  USB path, `TransportError`-driven same-pass reopen without disabling virtual
+  preview,
   clean-exit display modes/custom image portability, brightness/key restoration
   and thread/HID shutdown order.
 - **AI-assisted creation:** `linuxstreamdeck/ai/`,

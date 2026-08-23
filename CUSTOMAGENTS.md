@@ -55,8 +55,10 @@ maintenance contract.
   unsaved-editor guards, GStreamer audio lifecycle, same-key restart cancellation
   and ordering, physical startup exclusivity/cancellation/brightness restoration,
   device-geometry/multi-deck handling (columns derived from `key_layout()`, first-
-  device selection, non-visual device rejection), page-navigation migration/
-  reference integrity, portable-archive limits/path safety and audio deduplication,
+  device selection, non-visual device rejection), suspend/resume HID recovery
+  with same-pass reopen and uninterrupted virtual preview, page-navigation
+  migration/reference integrity, portable-archive limits/path safety and audio
+  deduplication,
   stateful clock identity/ticking/reset/completion
   lifecycle, screen-saver rendering/explicit activity/wake/brightness/thread
   shutdown with no global legacy GTK activity hook, OBS recording/streaming
