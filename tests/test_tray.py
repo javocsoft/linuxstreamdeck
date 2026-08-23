@@ -33,6 +33,7 @@ class MenuItemTests(unittest.TestCase):
                 {"id": tray.MEMORY_MATCH_ID, "label": "Memory Match"},
                 {"id": tray.MINESWEEPER_ID, "label": "Minesweeper"},
                 {"id": tray.MOLE_SMASH_ID, "label": "Mole Smash"},
+                {"id": tray.NEON_JACKPOT_ID, "label": "Neon Jackpot"},
                 {"id": tray.NEON_RELAY_ID, "label": "Neon Relay"},
                 {"id": tray.PULSE_MEMORY_ID, "label": "Pulse Memory"},
                 {"id": tray.TIC_TAC_TOE_ID, "label": "Tic-Tac-Toe"},

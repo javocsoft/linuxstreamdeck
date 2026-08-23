@@ -70,7 +70,9 @@ maintenance contract.
   input/display ownership, pure-engine boundaries, adaptive layouts, isolated
   per-game asset/cue/package mappings, bounded audio, screen-saver reason
   composition and configured-page restoration, including Neon Relay route,
-  progression, recovery, upgrade and Plus dial/strip invariants,
+  progression, recovery, upgrade and Plus dial/strip invariants, plus Neon
+  Jackpot's eight-key minimum, predetermined reel outcomes, arcade-only economy,
+  hold/nudge/bonus/paytable rules and adaptive Plus controls,
   opt-in automatic Twitch categories with stable installed Steam AppID
   detection, OBS-streaming gating, exact/user-confirmed mappings, manual
   override precedence and ordered worker shutdown,
@@ -113,15 +115,18 @@ maintenance contract.
   For the physical startup sequence, it can inspect the complete offscreen frame
   grid for any of those shapes, title mapping, brightness bounds and fade to
   black. It eyeballs the images itself, and reports without fixing unless asked.
-  Built-in game checks cover all eight lobbies and phase-specific frames: Mole
+  Built-in game checks cover all nine lobbies and phase-specific frames: Mole
   Smash targets/hits/misses/results and transparent sprite, Circuit Breaker
   light/cross-press/results, Pulse Memory showing/input/wrong/results, and
   Memory Match hidden/revealed/matched/mismatch/results, Minesweeper
   reveal/flag/mine/result states, Tic-Tac-Toe player/AI/line/results, and Colour
   Mastermind peg/clue/solution/results, and Neon Relay route/spark/crystal/
-  crash/recovery/upgrade/Overdrive/results states. They run on Mini, Neo,
+  crash/recovery/upgrade/Overdrive/results states, plus Neon Jackpot reel
+  motion/braking, holds, nudges, paytable, wins, bonus, jackpot and results.
+  They run on Mini, Neo,
   Original and XL,
-  including compact board variants, preserved result boards, AI-wait feedback
+  with Neon Jackpot deliberately skipped on the unsupported Mini, including
+  compact board variants, preserved result boards, AI-wait feedback
   and non-repeated large-board status tiles, with each Stream Deck + LCD HUD
   checked separately for legible, non-overlapping labels and legends.
 

@@ -16,7 +16,8 @@ provide.
 - `03-integrations-and-audio.png` shows real Twitch, Home Assistant, Key Light,
   web, desktop, mixer and soundboard capabilities.
 - `04-built-in-games.png` renders deterministic gameplay states through all
-  eight game engines and their normal render dispatcher.
+  nine game engines and their normal render dispatcher, including Neon
+  Jackpot's original transparent symbol sprites.
 - `05-animated-screensavers.png` renders eight of the eleven installed animated
   screen savers through the full-deck screen-saver renderer.
 - `06-adaptive-device-layouts.png` uses configured-key rendering for the Mini,

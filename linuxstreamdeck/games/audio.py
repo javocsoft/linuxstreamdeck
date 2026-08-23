@@ -97,6 +97,20 @@ CUE_FILES = {
         "stasis": "stasis.wav",
         "upgrade": "upgrade.wav",
     },
+    "neon_jackpot": {
+        "bonus": "bonus.wav",
+        "brake": "brake.wav",
+        "game_over": "game-over.wav",
+        "hold": "hold.wav",
+        "jackpot": "jackpot.wav",
+        "lose": "lose.wav",
+        "nudge": "nudge.wav",
+        "reel_stop": "reel-stop.wav",
+        "select": "select.wav",
+        "spin": "spin.wav",
+        "start": "start.wav",
+        "win": "win.wav",
+    },
 }
 
 

@@ -460,6 +460,10 @@ class ClassicGameConfigTests(unittest.TestCase):
                 "relay_sound_enabled": False,
                 "relay_volume": 57,
                 "relay_high_scores": {"5x3:hard": 1840},
+                "slot_difficulty": "easy",
+                "slot_sound_enabled": False,
+                "slot_volume": 68,
+                "slot_high_scores": {"5x3:easy": 243},
             }
         )
 
@@ -496,6 +500,10 @@ class ClassicGameConfigTests(unittest.TestCase):
         self.assertFalse(settings.relay_sound_enabled)
         self.assertEqual(settings.relay_volume, 57)
         self.assertEqual(settings.relay_high_scores, {"5x3:hard": 1840})
+        self.assertEqual(settings.slot_difficulty, "easy")
+        self.assertFalse(settings.slot_sound_enabled)
+        self.assertEqual(settings.slot_volume, 68)
+        self.assertEqual(settings.slot_high_scores, {"5x3:easy": 243})
 
 
 class ClassicGameAudioTests(unittest.TestCase):

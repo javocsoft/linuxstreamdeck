@@ -188,7 +188,8 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    the other; game ownership must also beat manual preview. The catalog, status-
    menu mapping, engine registry, per-game settings mapping and snapshot
    render/HUD dispatch must agree for Mole Smash, Circuit Breaker, Pulse Memory,
-   Memory Match, Minesweeper, Tic-Tac-Toe, Colour Mastermind and Neon Relay. Engines
+   Memory Match, Minesweeper, Tic-Tac-Toe, Colour Mastermind, Neon Relay and
+   Neon Jackpot. Engines
    must remain pure clock/RNG-injected state machines, with session ownership and
    persistence centralized in `GameManager`. Layouts must derive from live
    geometry: odd Memory Match grids reserve exactly one status key, compact
@@ -207,7 +208,13 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    must retain a guaranteed randomized boundary route, difficulty-specific
    speed/visibility/safe-tile/shield settings, sector acceleration, crash
    recovery, crystal/combo scoring, timed Overdrive and shuffled third-sector
-   upgrades. Game rendering must share
+   upgrades.
+   Neon Jackpot must reject decks below eight display keys and preserve its
+   adaptive reel/control layouts, fixed-before-animation outcomes, optional
+   braking, maximum-two one-spin holds, one-shot nudge, declared paytable,
+   fictional credits/bets/jackpot, bolt free spins/multiplier and Plus controls;
+   it must never gain real-money, payment or cash-out behaviour. Game rendering
+   must share
    `RENDER_LOCK`/BASIC layout, and per-game records must remain separated by
    geometry and difficulty. Every game must resolve its cues only below its own
    `assets/games/<game_id>/` directory, whose WAV files exactly match that

@@ -89,13 +89,15 @@ on the same hardware as the scene switches.
   double and long press included.
 - 🎮 **Built-in games** — take a break without reaching for another device.
   Choose **Circuit Breaker**, **Colour Mastermind**, **Memory Match**,
-  **Minesweeper**, **Mole Smash**, **Neon Relay**, **Pulse Memory** or
-  **Tic-Tac-Toe** from the status menu. The eight games cover reaction, logic,
-  recall, matching, routing and single-player strategy. Each offers three
+  **Minesweeper**, **Mole Smash**, **Neon Jackpot**, **Neon Relay**,
+  **Pulse Memory** or **Tic-Tac-Toe** from the status menu. The nine games cover
+  reaction, logic, recall, matching, routing, arcade slots and single-player
+  strategy. Each offers three
   difficulty levels, original
   synthesized sounds and a record kept separately for each deck geometry and
-  difficulty. They adapt from the six-key Mini to the XL; on Stream Deck +, the
-  LCD strip becomes a game HUD, mirrored below the virtual deck.
+  difficulty. Eight adapt from the six-key Mini to the XL; Neon Jackpot needs at
+  least eight display keys. On Stream Deck +, the LCD strip becomes a game HUD,
+  mirrored below the virtual deck.
 - 🔎 **Search everything** — find an action by what it does instead of which
   category it lives in, and find a key by label, action or value across every
   profile, page and folder.
@@ -987,7 +989,7 @@ from there still protects unsaved key changes, reopening the window if needed.
 
 ### Playing the built-in games
 
-Open the LinuxStreamDeck status menu, then choose **Games** and one of the eight
+Open the LinuxStreamDeck status menu, then choose **Games** and one of the nine
 games. The selected game temporarily owns every key and the virtual deck, so
 every physical key edge, dial gesture and LCD tap is consumed before configured
 actions, and none of your configured actions can fire while you play. Every
@@ -1050,6 +1052,21 @@ directly on the keys:
   score and Overdrive surge. Easy, Normal and Hard change the starting speed,
   speed floor, route visibility, pre-aligned safe tiles and starting shields; the
   high score is kept per deck geometry and difficulty.
+- **Neon Jackpot:** play a three-reel arcade slot machine using fictional
+  credits only: there is no real-money betting, payment or cash-out. Cycle the
+  bet, then press Spin; the Info key cycles through the complete paytable.
+  Three matching symbols pay according to their symbol;
+  WILD substitutes for another symbol, three sevens win the growing jackpot,
+  and three bolts award three free spins with a 2x multiplier. Press a reel
+  while it spins to brake it early without changing the outcome that was fixed
+  when Spin was pressed. Between spins, press up to two reels to HOLD them for
+  exactly the next spin. A losing spin can grant one NUDGE: press the reel to
+  advance it once and settle the result again. Easy, Normal and Hard change the
+  starting credits, spin timing, nudge chance and reward multiplier; the highest
+  bankroll is recorded per deck geometry and difficulty. Its compact cabinet
+  uses the Neo or Stream Deck + 4x2 grid, while the Original/MK.2 and XL show
+  three symbols per reel. A six-key Mini is not supported and the app explains
+  the eight-key minimum instead of starting the game.
 
 On Stream Deck +, score, moves, pairs, time, clues, progress and other live game
 state use the LCD strip where appropriate, leaving the keys to each game's board
@@ -1057,7 +1074,9 @@ and controls; the same HUD appears below the virtual deck. Neon Relay also turns
 each dial to rotate its whole key column left or right. Pushing a dial, or
 tapping its LCD panel, spends 40% charge on a 3.5-second stasis slowdown and
 extends the spark's current hop by one second. These Plus controls are covered
-in simulation, not on physical Plus hardware. The screen saver
+in simulation, not on physical Plus hardware. In Neon Jackpot, dial 1 changes
+the bet and starts a spin; dials 2-4 brake, hold or nudge their corresponding
+reels. The screen saver
 cannot start during a game,
 OBS recording/streaming suppression remains independent, and disconnecting or
 changing deck geometry ends the session safely. While playing, the Games menu
@@ -1184,7 +1203,7 @@ linuxstreamdeck/
 ├── ai/            # OpenAI/Claude requests, bounded context and proposal validation
 ├── core/          # events, config, actions, controller, clocks, audio, secrets, icons
 ├── device/        # physical deck, startup/saver/exit displays and key rendering
-├── games/         # shared runtime plus eight pure game engines and renderers
+├── games/         # shared runtime plus nine pure game engines and renderers
 ├── obs/           # obs-websocket v5 client + full catalogue of OBS actions
 ├── twitch/        # authorization, Helix/actions and automatic Steam categories
 ├── steam_actions.py # local installed-game, recent-game and Steam navigation actions
@@ -1203,8 +1222,9 @@ marketing/         # reproducible feature gallery and downloadable press kit
 - [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache-2.0), bundled as
   the built-in icon library.
 
-The Mole Smash character and every built-in game sound were created specifically
-for LinuxStreamDeck and are distributed with the project under GPL-3.0-or-later.
+The Mole Smash character, Neon Jackpot's eight transparent symbol sprites and
+every built-in game sound were created specifically for LinuxStreamDeck and are
+distributed with the project under GPL-3.0-or-later.
 Each game keeps its complete asset set in its own
 `linuxstreamdeck/assets/games/<game_id>/` directory, with its own asset license;
 no game loads files from another game's folder. The artwork does not derive from

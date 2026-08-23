@@ -56,7 +56,7 @@ The `screenshots/` directory contains six 1600x900 RGB images:
 2. `02-obs-and-live-feedback.png` — supported OBS controls and live key states.
 3. `03-integrations-and-audio.png` — Twitch, Home Assistant, Key Lights, web,
    desktop, mixer and soundboard capabilities.
-4. `04-built-in-games.png` — all eight game engines rendered through the app.
+4. `04-built-in-games.png` — all nine game engines rendered through the app.
 5. `05-animated-screensavers.png` — eight of the eleven installed animations.
 6. `06-adaptive-device-layouts.png` — Mini, Neo, MK.2, XL and Stream Deck +.
 

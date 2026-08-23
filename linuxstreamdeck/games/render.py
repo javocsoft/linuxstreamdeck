@@ -30,6 +30,8 @@ from .mole_smash import (
 )
 from .neon_relay import NeonRelaySnapshot
 from .neon_relay_render import neon_relay_hud, render_neon_relay_keys
+from .neon_jackpot import NeonJackpotSnapshot
+from .neon_jackpot_render import neon_jackpot_hud, render_neon_jackpot_keys
 from .pulse_memory import PulseSnapshot
 from .pulse_render import pulse_hud, render_pulse_keys
 from .tic_tac_toe import TicTacToeSnapshot
@@ -297,6 +299,8 @@ def render_keys(snapshot, size: tuple[int, int]) -> tuple[Image.Image, ...]:
         return render_mastermind_keys(snapshot, size)
     if isinstance(snapshot, NeonRelaySnapshot):
         return render_neon_relay_keys(snapshot, size)
+    if isinstance(snapshot, NeonJackpotSnapshot):
+        return render_neon_jackpot_keys(snapshot, size)
     return _render_mole_keys(snapshot, size)
 
 
@@ -316,4 +320,6 @@ def touchscreen_hud(snapshot, size: tuple[int, int]) -> Image.Image:
         return mastermind_hud(snapshot, size)
     if isinstance(snapshot, NeonRelaySnapshot):
         return neon_relay_hud(snapshot, size)
+    if isinstance(snapshot, NeonJackpotSnapshot):
+        return neon_jackpot_hud(snapshot, size)
     return _mole_hud(snapshot, size)

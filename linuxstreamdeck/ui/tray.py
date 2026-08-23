@@ -53,6 +53,7 @@ MINESWEEPER_ID = 12
 TIC_TAC_TOE_ID = 13
 MASTERMIND_ID = 14
 NEON_RELAY_ID = 15
+NEON_JACKPOT_ID = 16
 PROFILE_ID_BASE = 100
 
 _GAME_IDS = {
@@ -64,6 +65,7 @@ _GAME_IDS = {
     TIC_TAC_TOE_ID: "tic_tac_toe",
     MASTERMIND_ID: "mastermind",
     NEON_RELAY_ID: "neon_relay",
+    NEON_JACKPOT_ID: "neon_jackpot",
 }
 
 # Status areas choose their closest representation rather than scaling one

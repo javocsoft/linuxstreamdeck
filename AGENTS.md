@@ -247,9 +247,10 @@ linuxstreamdeck/
 │   ├── tic_tac_toe.py Pure compact/3x3 player-versus-AI engine.
 │   ├── mastermind.py Pure adaptive colour-code and clue engine.
 │   ├── neon_relay.py Pure endless edge-to-edge circuit-routing engine.
+│   ├── neon_jackpot.py Pure three-reel fictional-credit slot engine.
 │   ├── manager.py     Shared exclusive input/display session, worker, persistence and restore.
 │   ├── render.py      Snapshot dispatch plus Mole Smash key frames and Plus HUD.
-│   ├── *_render.py    Code-native key frames and Plus HUDs for the other seven games.
+│   ├── *_render.py    Key frames and Plus HUDs for the other eight games.
 │   ├── rendering.py   Shared BASIC-font lobby and HUD rendering helpers.
 │   └── audio.py       Bounded, cancellable workers for the bundled WAV effects.
 ├── core/
@@ -1546,6 +1547,19 @@ Start, difficulty, sound, record and Back. Their rules differ:
   completed sectors charge a six-second score-doubling Overdrive. Every third
   cleared sector presents shuffled shield, permanent stasis-slowdown and
   score/Overdrive-surge upgrades. The highest score is the record.
+- `neon_jackpot.py` is a three-reel arcade slot game using fictional credits
+  only, with no payment, real-money stake or cash-out path. A spin chooses all
+  unheld outcomes before animation begins; pressing a moving reel only brings
+  its predetermined stop time forward. Up to two reels may be held for exactly
+  one following spin. WILD substitutes in a three-symbol match, any two cherries
+  return the bet, three sevens add the growing
+  jackpot, and three bolts add three free spins and a 2x multiplier. A losing
+  spin may grant one one-shot nudge that advances the chosen reel one strip
+  position and settles once more. The Info control cycles `PAYTABLE_HINTS`, the
+  declared 3-match, two-cherry, bolt and jackpot rules, rather than hiding the
+  payout model. Easy/Normal/Hard start with 120/100/80
+  credits, use 35%/25%/16% nudge chances and 2.25/1.95/1.72-second base spins;
+  Hard doubles rewards. The highest bankroll is the record.
 
 Neon Relay's difficulty tuple is load-bearing rather than cosmetic:
 
@@ -1573,7 +1587,12 @@ would leave an unpaired card; Circuit Breaker and Pulse Memory use the full grid
 Minesweeper reserves one mode key, Tic-Tac-Toe centers 3x3 when it can and uses
 the complete compact grid below nine keys, Colour Mastermind sizes its peg row
 around Submit/Reset before assigning leftover keys to clue history, and Neon
-Relay uses every key as a circuit tile. On
+Relay uses every key as a circuit tile. Neon Jackpot is the one catalog game
+with a minimum geometry: `GameInfo.minimum_keys=8` makes `GameManager.start()`
+refuse a six-key Mini with a status message. `slot_layout()` uses three
+single-key reels plus shared status/controls on 4x2 Neo and Plus layouts, three
+three-key vertical reel windows on 5x3 and 8x4 layouts, and never changes its
+three predetermined payline symbols merely to animate them. On
 Stream Deck +, `dial_count` selects the `+lcd` layout and each renderer puts its
 live score/moves/sequence/pairs/time/clue/progress state on the strip where
 appropriate. The same PNG travels on `ui.game_hud` to a 480x60
@@ -1596,28 +1615,34 @@ the spark. Pushing any dial or tapping its LCD segment spends 40 charge to apply
 3.5 seconds of stasis and extends the current hop, so a near-deadline press takes
 effect immediately; the direct extension is one second. This has simulation
 coverage only; no Plus game control has been tested on physical hardware.
+Neon Jackpot's Plus HUD shows its three symbols, fictional bank, bet, jackpot,
+result and free-spin multiplier. Dial 0 turns through affordable bets and pushes
+Spin; dials 1-3 brake their corresponding moving reel, or push to hold/nudge it
+between spins. These controls have simulation coverage only too.
 
 `games/render.py` dispatches engine snapshots to the Mole Smash renderer or the
-seven `*_render.py` modules, and sends the same Pillow images to physical and
+eight `*_render.py` modules, and sends the same Pillow images to physical and
 virtual decks under the shared `RENDER_LOCK`; every TrueType font uses BASIC
-layout. `GameManager` is shared by all eight engines, compares encoded PNGs and
+layout. `GameManager` is shared by all nine engines, compares encoded PNGs and
 sends only changed keys at its 20 Hz tick; the engines remain deterministic even
 though their sessions are animated.
 
 Every game owns a self-contained asset directory named after its catalog ID:
 `assets/games/mole_smash/`, `circuit_breaker/`, `pulse_memory/` and
 `memory_match/`, plus `minesweeper/`, `tic_tac_toe/`, `mastermind/` and
-`neon_relay/`. The Mole
-Smash directory also owns its original transparent mole sprite.
+`neon_relay/` and `neon_jackpot/`. The Mole Smash directory also owns its
+original transparent mole sprite. Neon Jackpot owns eight original transparent
+symbol sprites: cherry, lemon, star, bell, bolt, diamond, seven and WILD.
 `games/audio.py::CUE_FILES` is keyed first by game ID, and every
 cue resolves only below that game's directory; shared waveforms are duplicated
 deliberately so one game never depends on another game's assets. Each directory's
 WAV set must exactly match its cue mapping and its own `LICENSE-GAME-ASSETS.txt`.
 `tools/generate_game_sounds.py` deterministically writes the complete set for
-all eight directories, including Circuit Breaker's `circuit.wav`, Pulse
+all nine directories, including Circuit Breaker's `circuit.wav`, Pulse
 Memory's six pitch-mapped `pulse-0.wav` through `pulse-5.wav`, and the distinct
 reveal/flag/explosion, mark/AI/result and peg/submit/result cue sets of the three
-new games and Neon Relay's reactor cues. Keep all eight directory patterns in
+new games, Neon Relay's reactor cues and Neon Jackpot's cabinet cues. Keep all
+nine directory patterns in
 `pyproject.toml` package data
 whenever the mapping changes.
 Playback uses a bounded two-worker queue and a per-session generation so rapid
@@ -1635,13 +1660,20 @@ Neon Relay owns exactly `crash.wav`, `crystal.wav`, `gate.wav`, `go.wav`,
 `stasis.wav` and `upgrade.wav` under `assets/games/neon_relay/`; its license,
 deterministic generator mapping, cue map and package-data pattern must move in
 lockstep.
+Neon Jackpot owns exactly `bonus.wav`, `brake.wav`, `game-over.wav`, `hold.wav`,
+`jackpot.wav`, `lose.wav`, `nudge.wav`, `reel-stop.wav`, `select.wav`,
+`spin.wav`, `start.wav` and `win.wav` below `assets/games/neon_jackpot/`.
+Its generated sprites, exact deterministic WAV set, license, cue map and package
+data patterns must remain isolated and move together.
 
 `GameSettings` stores separate difficulty, sound, bounded volume and bounded
-per-layout record mappings for all eight games in the normal JSON/export.
+per-layout record mappings for all nine games in the normal JSON/export.
 Minesweeper persists best times, Tic-Tac-Toe persists cumulative player wins,
 Colour Mastermind persists best attempt counts and Neon Relay persists high
 scores through `relay_difficulty`, `relay_sound_enabled`, `relay_volume` and
-`relay_high_scores`. `game.settings` asks the GTK
+`relay_high_scores`; Neon Jackpot uses `slot_difficulty`, `slot_sound_enabled`,
+`slot_volume` and `slot_high_scores` for its highest bankrolls. `game.settings`
+asks the GTK
 thread to save only when the active game's choice or record actually changes.
 Import and backup restore replace `Config.games` as an object, so
 `_adopt_replaced_configuration()` must also pass that new object to
@@ -1656,8 +1688,11 @@ boundary-to-boundary route generation, spark traversal, shield recovery,
 difficulty speed progression, third-sector upgrades, Overdrive, Plus column
 rotation/stasis and representative key/HUD rendering. `tests/test_games.py`
 pins the manager's exclusive Plus-dial routing. `tests/test_classic_games.py`
-pins exact per-game asset isolation and persisted settings for all eight, while
-`tests/test_invariants.py` drives all eight dispatch paths through BASIC font
+pins exact per-game asset isolation and persisted settings for all nine;
+`tests/test_neon_jackpot.py` pins its minimum geometry, adaptive reel layouts,
+predetermined outcomes/braking, one-spin holds, one-shot nudge, bolt bonus,
+Plus controls, sprites and representative key/HUD rendering. Finally,
+`tests/test_invariants.py` drives all nine dispatch paths through BASIC font
 and shared-`RENDER_LOCK` checks.
 
 ### Status icon and application lifetime
@@ -1696,7 +1731,7 @@ counts as unregistered, which is the safe direction. The menu is **Open**, a
 **Profile** submenu of radio entries, a **Games** submenu and **Quit**. The Games
 submenu lists every entry in `games/catalog.py` alphabetically by its displayed
 name: Circuit Breaker, Colour Mastermind, Memory Match, Minesweeper, Mole Smash,
-Neon Relay, Pulse Memory and Tic-Tac-Toe.
+Neon Jackpot, Neon Relay, Pulse Memory and Tic-Tac-Toe.
 While a game is active, Profile is disabled and that submenu becomes **Stop [game
 name]**; `ItemIsMenu` is true, so a plain click opens it. `menu_items()` and
 `build_layout()` are pure functions, which is what the tests exercise. Profile
@@ -3364,7 +3399,7 @@ ignored and you will chase a ghost.
 
    *Guarded by* `BasicFontLayoutTests`, which records every `ImageFont.truetype`
    call made while rendering an icon, key images, four screen-saver styles, the
-   startup sequence, exit tiles and all eight built-in game renderers, and fails
+   startup sequence, exit tiles and all nine built-in game renderers, and fails
    if any of them omitted `layout_engine`. Clear the cached font loaders first or
    a patched loader is never reached.
 
@@ -3378,7 +3413,7 @@ ignored and you will chase a ghost.
    caches failures** (safety net).
    *Guarded by* `RenderLockTests`, which swaps the lock for a depth-tracking
    proxy, patches `ImageDraw.Draw` to record anything drawn at depth 0 while
-   exercising all eight games too, and pins that every drawing module holds the
+   exercising all nine games too, and pins that every drawing module holds the
    *same* object: each imports it by value, so a second lock would serialize
    nothing while still looking correct.
 
@@ -3733,7 +3768,11 @@ ignored and you will chase a ghost.
    acceleration, shield recovery, combo/crystal scoring, timed Overdrive and
    shuffled every-third-sector upgrades. On Plus, it rotates a whole dial column
    by the reported ticks and spends 40 charge on immediate stasis for a dial or
-   strip press. Draw under the shared
+   strip press. Neon Jackpot must refuse layouts below eight display keys; keep
+   its 4x2/5x3/8x4 reel/control layouts, predetermined outcomes despite braking,
+   two one-spin holds, one-shot nudge, fictional credits/bets/jackpot, bolt free
+   spins/multiplier and Plus reel controls. It must never add real-money,
+   payment or cash-out behaviour. Draw under the shared
    `RENDER_LOCK` with BASIC fonts. Keep every game's cue map, exact WAV set,
    asset license, generator output and package-data entry isolated below that
    game's own `assets/games/<game_id>/` directory. Bound/cancel audio work,
@@ -3787,7 +3826,8 @@ on it — isolate first.
 The six 1600x900 images in `marketing/` are reproducible feature presentations,
 not invented interfaces or hardware mockups. `marketing/generate.py` sends
 configured keys through the normal key renderer, deterministic states through
-the real game engines and render dispatcher, screen savers through their
+all nine real game engines and render dispatcher, including Neon Jackpot's
+original transparent symbol sprites, screen savers through their
 full-deck renderer, and the Stream Deck + strip through its LCD renderer. The
 main-window panel embeds the canonical hand-taken `docs/screenshot.png` instead
 of synthesizing a window. Regenerate the gallery only with an isolated config:

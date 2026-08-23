@@ -153,12 +153,20 @@ offscreen:
   clear, upgrade choices, Overdrive and results. Verify randomized routes remain
   visually traceable from one deck edge to another and all keys stay usable as
   circuit tiles on compact layouts.
+- Neon Jackpot: lobby, three reels at rest and moving, staggered/premature brake
+  stops, up to two held reels, nudge, paytable pages, ordinary win, bolt bonus,
+  seven jackpot and results. Verify the original transparent sprites remain
+  legible, the payline is unambiguous, the 4x2 compact cabinet and 5x3/8x4
+  three-symbol reel windows keep distinct controls, and braking never changes
+  the engine's predetermined outcome.
 
 Cover Mini 3x2, Neo 4x2, Original 5x3 and XL 8x4, and separately verify every
 Stream Deck + 800x100 touchscreen HUD. Every layout must expose unique lobby
-controls, fill exactly its live key count and keep text/symbols legible. Confirm
+controls, fill exactly its live key count and keep text/symbols legible. Neon
+Jackpot is the deliberate exception on Mini: verify that it refuses fewer than
+eight display keys with a clear status instead of rendering a cabinet. Confirm
 the Mole Smash source sprite has real alpha and non-empty content, every state
-that should differ does so objectively, all seven dedicated renderers use their
+that should differ does so objectively, all eight dedicated renderers use their
 expected snapshot dispatch, and the same rendered images are emitted to physical
 and virtual paths. Memory Match must use the largest even card count and reserve
 only the final key on odd grids. Compact Minesweeper must visibly distinguish
@@ -171,6 +179,10 @@ Neon Relay's Plus HUD must keep score, sector, shields, charge and speed or
 active Overdrive/stasis state legible, plus its column-rotation and press-stasis
 instructions. Physical Plus controls are not verified here; do not claim they
 were tested on hardware.
+Neon Jackpot's Plus HUD must keep all three symbols, fictional bank, bet,
+jackpot, result, free spins and multiplier legible, together with the dial
+bet/spin and reel brake/hold/nudge instructions. These controls are simulation
+coverage too; do not claim physical Plus verification.
 Runtime ownership, input consumption and restoration belong to the reviewer; do
 not open HID.
 

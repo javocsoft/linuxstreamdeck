@@ -1811,6 +1811,11 @@
    "id": "neon_relay",
    "name": "Neon Relay",
    "hint": "Rotate the neon route ahead of the spark and keep it alive."
+  },
+  {
+   "id": "neon_jackpot",
+   "name": "Neon Jackpot",
+   "hint": "Spin three neon reels, use holds and nudges, and chase the jackpot."
   }
  ]
 }

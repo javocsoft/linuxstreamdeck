@@ -849,6 +849,10 @@ class GameSettings:
     relay_sound_enabled: bool = True
     relay_volume: int = DEFAULT_GAME_VOLUME
     relay_high_scores: dict[str, int] = field(default_factory=dict)
+    slot_difficulty: str = DEFAULT_GAME_DIFFICULTY
+    slot_sound_enabled: bool = True
+    slot_volume: int = DEFAULT_GAME_VOLUME
+    slot_high_scores: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -1134,6 +1138,10 @@ class Config:
                 relay_sound_enabled=game_bool("relay_sound_enabled"),
                 relay_volume=game_volume("relay_volume"),
                 relay_high_scores=game_scores("relay_high_scores"),
+                slot_difficulty=game_difficulty("slot_difficulty"),
+                slot_sound_enabled=game_bool("slot_sound_enabled"),
+                slot_volume=game_volume("slot_volume"),
+                slot_high_scores=game_scores("slot_high_scores"),
             )
             brightness = max(10, min(100, int(raw.get("brightness", 80))))
             editor_width = max(MIN_EDITOR_WIDTH, min(MAX_EDITOR_WIDTH, int(

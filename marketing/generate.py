@@ -288,6 +288,7 @@ def _game_snapshots() -> dict[str, tuple[Image.Image, ...]]:
     from linuxstreamdeck.games.minesweeper import MinesweeperEngine
     from linuxstreamdeck.games.mole_smash import MoleSmashEngine
     from linuxstreamdeck.games.neon_relay import NeonRelayEngine
+    from linuxstreamdeck.games.neon_jackpot import NeonJackpotEngine
     from linuxstreamdeck.games.pulse_memory import PulseMemoryEngine
     from linuxstreamdeck.games.render import render_keys
     from linuxstreamdeck.games.tic_tac_toe import TicTacToeEngine
@@ -352,6 +353,12 @@ def _game_snapshots() -> dict[str, tuple[Image.Image, ...]]:
     relay.press(layout.start_key, 0.0)
     snapshots["Neon Relay"] = relay.snapshot(0.36)
 
+    jackpot = NeonJackpotEngine(layout, sound_enabled=False, rng=random.Random(11))
+    jackpot.press(layout.start_key, 0.0)
+    jackpot.press(jackpot.slots.spin_key, 0.1)
+    jackpot.tick(3.0)
+    snapshots["Neon Jackpot"] = jackpot.snapshot(3.22)
+
     return {
         name: tuple(render_keys(snapshot, (72, 72)))
         for name, snapshot in snapshots.items()
@@ -360,7 +367,7 @@ def _game_snapshots() -> dict[str, tuple[Image.Image, ...]]:
 
 def games_capture() -> None:
     image, draw = _base(
-        "Eight games built for illuminated keys",
+        "Nine games built for illuminated keys",
         "The deck becomes the game board",
         "Each title has its own adaptive engine, graphics, sound effects and records.",
     )
@@ -371,26 +378,27 @@ def games_capture() -> None:
         "Memory Match",
         "Minesweeper",
         "Mole Smash",
+        "Neon Jackpot",
         "Neon Relay",
         "Pulse Memory",
         "Tic-Tac-Toe",
     )
-    card_width = 350
-    card_height = 246
+    card_width = 474
+    card_height = 164
     start_x = 58
     start_y = 286
     hgap = 30
-    vgap = 24
+    vgap = 14
     for position, name in enumerate(order):
-        column = position % 4
-        row = position // 4
+        column = position % 3
+        row = position // 3
         left = start_x + column * (card_width + hgap)
         top = start_y + row * (card_height + vgap)
         _panel(image, (left, top, left + card_width, top + card_height), radius=18)
-        draw.text((left + 18, top + 15), name, font=_font(20, True), fill=INK)
-        deck = _deck_image(list(games[name]), 5, key_size=48, gap=5)
-        _paste_center(image, deck, (left + 16, top + 54, left + card_width - 16, top + card_height - 14))
-    _footer(draw, "Deterministic gameplay states rendered through the eight real game engines")
+        draw.text((left + 18, top + 11), name, font=_font(18, True), fill=INK)
+        deck = _deck_image(list(games[name]), 5, key_size=36, gap=4)
+        _paste_center(image, deck, (left + 16, top + 38, left + card_width - 16, top + card_height - 9))
+    _footer(draw, "Deterministic gameplay states rendered through the nine real game engines")
     image.save(OUT / "04-built-in-games.png", optimize=True)
 
 

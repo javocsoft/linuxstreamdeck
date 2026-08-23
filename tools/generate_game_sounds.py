@@ -193,6 +193,56 @@ def main() -> None:
             tone(0.13, (880.0, 1320.0), volume=0.24),
             gap=0.012,
         ),
+        "slot-spin.wav": join(
+            glide(0.12, 180.0, 520.0, 0.18),
+            tone(0.26, (155.0, 310.0), volume=0.14, noise=0.16, fall=0.25, seed=91),
+            gap=0.0,
+        ),
+        "slot-brake.wav": glide(0.09, 620.0, 210.0, 0.18),
+        "slot-stop.wav": join(
+            tone(0.045, (105.0, 158.0), volume=0.34, noise=0.12, fall=1.8, seed=92),
+            tone(0.055, (660.0, 990.0), volume=0.13, fall=1.0),
+            gap=0.0,
+        ),
+        "slot-hold.wav": tone(0.075, (440.0, 880.0), volume=0.18, fall=0.75),
+        "slot-nudge.wav": join(
+            glide(0.07, 260.0, 520.0, 0.17),
+            tone(0.06, (660.0, 990.0), volume=0.18, fall=0.9),
+            gap=0.008,
+        ),
+        "slot-win.wav": join(
+            tone(0.07, (659.0, 988.0), volume=0.22),
+            tone(0.07, (784.0, 1175.0), volume=0.23),
+            tone(0.17, (988.0, 1480.0), volume=0.25),
+            gap=0.015,
+        ),
+        "slot-lose.wav": join(
+            glide(0.11, 300.0, 210.0, 0.17),
+            tone(0.12, (145.0, 218.0), volume=0.15, fall=1.4),
+            gap=0.012,
+        ),
+        "slot-bonus.wav": join(
+            tone(0.06, (784.0, 1568.0), volume=0.21),
+            tone(0.06, (988.0, 1976.0), volume=0.23),
+            tone(0.18, (1318.0, 1976.0, 2637.0), volume=0.25),
+            gap=0.012,
+        ),
+        "slot-jackpot.wav": join(
+            *(tone(0.07, (frequency, frequency * 1.5), volume=0.23)
+              for frequency in (523.0, 659.0, 784.0, 988.0, 1175.0)),
+            tone(0.32, (1046.0, 1568.0, 2093.0), volume=0.27, fall=0.65),
+            gap=0.014,
+        ),
+        "slot-start.wav": join(
+            glide(0.10, 330.0, 880.0, 0.19),
+            tone(0.14, (880.0, 1320.0), volume=0.22, fall=0.8),
+            gap=0.008,
+        ),
+        "slot-game-over.wav": join(
+            glide(0.14, 330.0, 196.0, 0.17),
+            glide(0.20, 196.0, 98.0, 0.19),
+            gap=0.025,
+        ),
     }
     for index, frequency in enumerate((330.0, 392.0, 494.0, 587.0, 698.0, 880.0)):
         effects[f"pulse-{index}.wav"] = tone(
@@ -276,6 +326,20 @@ def main() -> None:
             "shield.wav": "relay-shield.wav",
             "stasis.wav": "relay-stasis.wav",
             "upgrade.wav": "relay-upgrade.wav",
+        },
+        "neon_jackpot": {
+            "bonus.wav": "slot-bonus.wav",
+            "brake.wav": "slot-brake.wav",
+            "game-over.wav": "slot-game-over.wav",
+            "hold.wav": "slot-hold.wav",
+            "jackpot.wav": "slot-jackpot.wav",
+            "lose.wav": "slot-lose.wav",
+            "nudge.wav": "slot-nudge.wav",
+            "reel-stop.wav": "slot-stop.wav",
+            "select.wav": "select.wav",
+            "spin.wav": "slot-spin.wav",
+            "start.wav": "slot-start.wav",
+            "win.wav": "slot-win.wav",
         },
     }
     for game_id, filenames in game_files.items():

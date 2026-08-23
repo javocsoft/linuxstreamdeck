@@ -17,6 +17,7 @@ from .mastermind import MastermindEngine
 from .minesweeper import MinesweeperEngine
 from .mole_smash import MoleSmashEngine
 from .neon_relay import NeonRelayEngine
+from .neon_jackpot import NeonJackpotEngine
 from .pulse_memory import PulseMemoryEngine
 from .tic_tac_toe import TicTacToeEngine
 from .render import render_keys, to_png_bytes, touchscreen_hud
@@ -35,6 +36,7 @@ _GAME_ENGINES = {
     "tic_tac_toe": TicTacToeEngine,
     "mastermind": MastermindEngine,
     "neon_relay": NeonRelayEngine,
+    "neon_jackpot": NeonJackpotEngine,
 }
 
 _SETTING_FIELDS = {
@@ -85,6 +87,12 @@ _SETTING_FIELDS = {
         "relay_sound_enabled",
         "relay_volume",
         "relay_high_scores",
+    ),
+    "neon_jackpot": (
+        "slot_difficulty",
+        "slot_sound_enabled",
+        "slot_volume",
+        "slot_high_scores",
     ),
 }
 
@@ -159,9 +167,18 @@ class GameManager:
         with self._lock:
             if self._active.is_set() or self._finishing:
                 return False
+            layout = self._layout()
+            if layout.key_count < info.minimum_keys:
+                self.bus.emit(
+                    "status",
+                    text=(
+                        f"{info.name} needs at least {info.minimum_keys} display keys; "
+                        f"this deck has {layout.key_count}"
+                    ),
+                )
+                return False
             if self._sound is None:
                 self._sound = GameSoundPlayer(self._sound_error)
-            layout = self._layout()
             difficulty_field, sound_field, _volume_field, scores_field = fields
             difficulty = getattr(self.settings, difficulty_field)
             score_key = f"{layout.score_id}:{difficulty}"

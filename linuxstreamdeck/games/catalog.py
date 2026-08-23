@@ -10,6 +10,7 @@ class GameInfo:
     id: str
     name: str
     hint: str
+    minimum_keys: int = 1
 
 
 GAMES = (
@@ -52,6 +53,12 @@ GAMES = (
         "neon_relay",
         "Neon Relay",
         "Rotate the neon route ahead of the spark and keep it alive.",
+    ),
+    GameInfo(
+        "neon_jackpot",
+        "Neon Jackpot",
+        "Spin three neon reels, use holds and nudges, and chase the jackpot.",
+        minimum_keys=8,
     ),
 )
 

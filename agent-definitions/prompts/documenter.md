@@ -64,7 +64,8 @@ Never trust a documentation claim without checking its source. Verify at least:
   timer completion audio and reset/clear/move/shutdown lifecycle.
 - **Built-in games:** every catalog entry and pure engine under
   `linuxstreamdeck/games/` (Mole Smash, Circuit Breaker, Pulse Memory, Memory
-  Match, Minesweeper, Tic-Tac-Toe, Colour Mastermind and Neon Relay), their shared
+  Match, Minesweeper, Tic-Tac-Toe, Colour Mastermind, Neon Relay and Neon
+  Jackpot), their shared
   `common.py` value/layout model, snapshot render/HUD
   dispatch, one self-contained `assets/games/<game_id>/` directory per game,
   game-keyed cue routing, exact per-game WAV sets, licenses, deterministic
@@ -73,7 +74,10 @@ Never trust a documentation claim without checking its source. Verify at least:
   ownership, adaptive device layouts (including compact Tic-Tac-Toe,
   difficulty-distinct compact Minesweeper, Mastermind's Mini clue/results
   controls and Neon Relay's guaranteed boundary route, speed/shield/upgrade
-  progression and Plus dial/strip controls), per-geometry/difficulty record
+  progression and Plus dial/strip controls, plus Neon Jackpot's eight-key
+  minimum, adaptive 4x2/5x3/8x4 reels, fixed-before-animation outcomes,
+  brake/hold/nudge/paytable/free-spin rules, fictional-credit-only economy,
+  original sprites and Plus controls), per-geometry/difficulty record
   persistence, sound cancellation and screen-saver coexistence.
 - **Stream Deck display:** `linuxstreamdeck/device/screensaver.py`,
   `device/exit_display.py`, `device/manager.py`, `app.py`,

@@ -35,4 +35,6 @@ linuxstreamdeck = [
     "assets/games/tic_tac_toe/*.wav", "assets/games/tic_tac_toe/LICENSE*",
     "assets/games/mastermind/*.wav", "assets/games/mastermind/LICENSE*",
     "assets/games/neon_relay/*.wav", "assets/games/neon_relay/LICENSE*",
+    "assets/games/neon_jackpot/*.png", "assets/games/neon_jackpot/*.wav",
+    "assets/games/neon_jackpot/LICENSE*",
 ]

@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+import random
+import unittest
+
+from PIL import Image, ImageChops
+
+from linuxstreamdeck.core.config import GameSettings
+from linuxstreamdeck.core.events import EventBus
+from linuxstreamdeck.games.common import game_layout
+from linuxstreamdeck.games.manager import GameManager
+from linuxstreamdeck.games.neon_jackpot import (
+    PHASE_CELEBRATE,
+    PHASE_READY,
+    PHASE_SPINNING,
+    NeonJackpotEngine,
+    slot_layout,
+)
+from linuxstreamdeck.games.neon_jackpot_render import ASSET_DIR
+from linuxstreamdeck.games.render import render_keys, touchscreen_hud
+
+
+class _OutcomeRandom:
+    def __init__(self, outcomes, *, nudge=1.0):
+        self.outcomes = iter(outcomes)
+        self.nudge = nudge
+
+    def choice(self, _values):
+        return next(self.outcomes)
+
+    def random(self):
+        return self.nudge
+
+
+class NeonJackpotEngineTests(unittest.TestCase):
+    @staticmethod
+    def _engine(outcomes=("cherry", "lemon", "star"), **kwargs):
+        engine = NeonJackpotEngine(
+            game_layout(15, 5),
+            sound_enabled=False,
+            rng=_OutcomeRandom(outcomes, **kwargs),
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        return engine
+
+    def test_supported_geometries_have_three_reels_and_unique_controls(self) -> None:
+        for keys, columns, plus, window_size in (
+            (8, 4, False, 1),
+            (8, 4, True, 1),
+            (15, 5, False, 3),
+            (32, 8, False, 3),
+        ):
+            with self.subTest(keys=keys, plus=plus):
+                slots = slot_layout(game_layout(keys, columns, plus))
+                self.assertTrue(all(len(window) == window_size for window in slots.reel_windows))
+                self.assertEqual(len(set(slots.reel_keys)), 3)
+                self.assertTrue(all(0 <= key < keys for key in slots.cabinet_keys))
+
+    def test_jackpot_outcome_is_fixed_before_optional_brakes(self) -> None:
+        engine = self._engine(("seven", "seven", "seven"))
+
+        engine.press(engine.slots.spin_key, 1.0)
+        targets = tuple(engine._targets)
+        for step, key in enumerate(engine.slots.reel_keys):
+            engine.press(key, 1.45 + step * 0.1)
+        events = engine.tick(4.0)
+
+        self.assertEqual(targets, ("seven", "seven", "seven"))
+        self.assertEqual(tuple(engine._reels), targets)
+        self.assertEqual(engine.phase, PHASE_CELEBRATE)
+        self.assertTrue(engine.jackpot_win)
+        self.assertGreater(engine.last_win, 100)
+        self.assertIn("jackpot", {event.cue for event in events})
+
+    def test_two_holds_are_kept_for_exactly_one_spin(self) -> None:
+        engine = self._engine(("diamond",))
+        original = tuple(engine._reels)
+        engine.press(engine.slots.reel_keys[0], 0.1)
+        engine.press(engine.slots.reel_keys[1], 0.2)
+        engine.press(engine.slots.reel_keys[2], 0.3)
+
+        self.assertEqual(engine._holds, {0, 1})
+        engine.press(engine.slots.spin_key, 1.0)
+        self.assertEqual(tuple(engine._targets), (original[0], original[1], "diamond"))
+        engine.tick(4.0)
+        self.assertFalse(engine._spin_holds)
+
+    def test_a_losing_spin_can_award_one_nudge(self) -> None:
+        engine = self._engine(("cherry", "lemon", "star"), nudge=0.0)
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(4.0)
+        engine.tick(5.0)
+
+        self.assertEqual(engine.phase, PHASE_READY)
+        self.assertEqual(engine.nudges, 1)
+        events = engine.press(engine.slots.reel_keys[0], 5.1)
+        self.assertEqual(engine.nudges, 0)
+        self.assertEqual(events[0].cue, "nudge")
+
+    def test_three_bolts_award_free_spins_and_multiplier(self) -> None:
+        engine = self._engine(("bolt", "bolt", "bolt"))
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(4.0)
+
+        self.assertEqual(engine.free_spins, 3)
+        self.assertEqual(engine.multiplier, 2)
+        self.assertIn("FREE", engine.result_label)
+
+    def test_plus_dials_change_bet_spin_and_brake_reels(self) -> None:
+        engine = NeonJackpotEngine(
+            game_layout(8, 4, True),
+            sound_enabled=False,
+            rng=random.Random(2),
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        engine.dial(0, "right", 1, 0.1)
+        self.assertEqual(engine.bet, 2)
+        engine.dial(0, "press", 1, 0.2)
+        self.assertEqual(engine.phase, PHASE_SPINNING)
+        before = engine._stop_times[0]
+        engine.dial(1, "press", 1, 0.5)
+        self.assertLess(engine._stop_times[0], before)
+
+    def test_bet_cycles_only_through_values_the_bank_can_cover(self) -> None:
+        engine = self._engine()
+        engine.credits = 3
+        engine.bet = 2
+
+        engine.press(engine.slots.bet_key, 0.1)
+        self.assertEqual(engine.bet, 1)
+        engine.press(engine.slots.bet_key, 0.2)
+        self.assertEqual(engine.bet, 2)
+
+    def test_info_key_cycles_the_declared_paytable(self) -> None:
+        engine = self._engine()
+        self.assertEqual(engine.snapshot(0.0).paytable_hint, "3 MATCH = WIN")
+
+        engine.press(engine.slots.info_key, 0.1)
+        self.assertEqual(engine.snapshot(0.1).paytable_hint, "CHERRY x3")
+
+
+class _Deck:
+    key_count = 6
+    columns = 3
+    dial_count = 0
+    image_size = (72, 72)
+    touch_size = (800, 100)
+    screensaver_active = False
+
+
+class NeonJackpotManagerTests(unittest.TestCase):
+    def test_six_key_mini_is_rejected_with_a_clear_status(self) -> None:
+        bus = EventBus()
+        statuses = []
+        bus.subscribe("status", lambda _topic, data: statuses.append(data["text"]))
+        manager = GameManager(bus, _Deck(), GameSettings(), lambda: None)
+        try:
+            self.assertFalse(manager.start("neon_jackpot"))
+            self.assertFalse(manager.active)
+            self.assertIn("at least 8", statuses[-1])
+        finally:
+            manager.shutdown()
+
+
+class NeonJackpotRenderTests(unittest.TestCase):
+    def test_all_symbols_are_transparent_original_assets(self) -> None:
+        for path in sorted(ASSET_DIR.glob("*.png")):
+            with self.subTest(symbol=path.stem):
+                image = Image.open(path)
+                self.assertEqual(image.mode, "RGBA")
+                self.assertEqual(image.getpixel((0, 0))[3], 0)
+                self.assertIsNotNone(image.getbbox())
+        self.assertEqual(len(tuple(ASSET_DIR.glob("*.png"))), 8)
+
+    def test_every_supported_geometry_renders_a_complete_cabinet(self) -> None:
+        for keys, columns in ((8, 4), (15, 5), (32, 8)):
+            with self.subTest(keys=keys):
+                engine = NeonJackpotEngine(game_layout(keys, columns), now=0.0)
+                engine.press(engine.layout.start_key, 0.0)
+                images = render_keys(engine.snapshot(0.1), (72, 72))
+                self.assertEqual(len(images), keys)
+                self.assertTrue(all(image.size == (72, 72) for image in images))
+                self.assertGreater(len({image.tobytes() for image in images}), 4)
+
+    def test_spinning_reel_frame_moves_without_changing_the_outcome(self) -> None:
+        engine = NeonJackpotEngine(
+            game_layout(15, 5),
+            rng=random.Random(4),
+            now=0.0,
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        engine.press(engine.slots.spin_key, 0.1)
+        targets = tuple(engine._targets)
+        first = render_keys(engine.snapshot(0.2), (72, 72))[engine.slots.reel_keys[0]]
+        second = render_keys(engine.snapshot(0.24), (72, 72))[engine.slots.reel_keys[0]]
+
+        self.assertEqual(tuple(engine._targets), targets)
+        self.assertIsNotNone(ImageChops.difference(first, second).getbbox())
+
+    def test_plus_hud_contains_visible_reels_and_stats(self) -> None:
+        engine = NeonJackpotEngine(game_layout(8, 4, True), now=0.0)
+        engine.press(engine.layout.start_key, 0.0)
+        image = touchscreen_hud(engine.snapshot(0.1), (800, 100))
+
+        self.assertEqual(image.size, (800, 100))
+        background = Image.new("RGB", image.size, "#061711")
+        self.assertIsNotNone(ImageChops.difference(image, background).getbbox())
+
+
+if __name__ == "__main__":
+    unittest.main()

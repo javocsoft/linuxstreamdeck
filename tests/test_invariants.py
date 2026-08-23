@@ -25,6 +25,7 @@ from linuxstreamdeck.games import (
     mastermind_render,
     memory_render,
     minesweeper_render,
+    neon_jackpot_render,
     neon_relay_render,
     pulse_render,
     tic_tac_toe_render,
@@ -90,6 +91,7 @@ def _render_games() -> None:
     from linuxstreamdeck.games.minesweeper import MinesweeperEngine
     from linuxstreamdeck.games.mole_smash import MoleSmashEngine
     from linuxstreamdeck.games.neon_relay import NeonRelayEngine
+    from linuxstreamdeck.games.neon_jackpot import NeonJackpotEngine
     from linuxstreamdeck.games.pulse_memory import PulseMemoryEngine
     from linuxstreamdeck.games.tic_tac_toe import TicTacToeEngine
 
@@ -115,6 +117,10 @@ def _render_games() -> None:
     engines[6].press(0, 0.1)
     for engine in engines:
         game_render.render_keys(engine.snapshot(COUNTDOWN_SECONDS + 0.02), (72, 72))
+    slot_layout = game_layout(8, 4)
+    slot = NeonJackpotEngine(slot_layout, rng=random.Random(1))
+    slot.press(slot_layout.start_key, 0.0)
+    game_render.render_keys(slot.snapshot(0.1), (72, 72))
 
 
 def _preview_frame() -> bytes:
@@ -231,6 +237,7 @@ class RenderLockTests(unittest.TestCase):
             touchscreen, layout_sheet, game_render, circuit_render,
             pulse_render, memory_render, minesweeper_render,
             tic_tac_toe_render, mastermind_render,
+            neon_jackpot_render,
             neon_relay_render,
         )
         with patch.object(ImageDraw, "Draw", guarded_draw):
@@ -255,6 +262,7 @@ class RenderLockTests(unittest.TestCase):
             touchscreen, layout_sheet, game_render, circuit_render,
             pulse_render, memory_render, minesweeper_render,
             tic_tac_toe_render, mastermind_render,
+            neon_jackpot_render,
             neon_relay_render,
         ):
             self.assertIs(

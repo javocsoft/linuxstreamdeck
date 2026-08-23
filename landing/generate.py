@@ -267,21 +267,23 @@ def screensaver() -> None:
 
 
 def game_preview() -> None:
-    """One deterministic Neon Relay frame, rendered through the real game path."""
+    """One deterministic Neon Jackpot win, rendered through the real game path."""
     from PIL import Image
 
     from linuxstreamdeck.games.common import game_layout
-    from linuxstreamdeck.games.neon_relay import NeonRelayEngine
+    from linuxstreamdeck.games.neon_jackpot import NeonJackpotEngine
     from linuxstreamdeck.games.render import render_keys
 
-    engine = NeonRelayEngine(
+    engine = NeonJackpotEngine(
         game_layout(15, 5),
         difficulty="normal",
         sound_enabled=False,
-        rng=random.Random(31),
+        rng=random.Random(11),
     )
     engine.press(engine.layout.start_key, 0.0)
-    images = render_keys(engine.snapshot(0.36), (96, 96))
+    engine.press(engine.slots.spin_key, 0.1)
+    engine.tick(3.0)
+    images = render_keys(engine.snapshot(3.22), (96, 96))
 
     key, gap, columns = 96, 10, 5
     canvas = Image.new(
