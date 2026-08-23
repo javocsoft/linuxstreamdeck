@@ -304,6 +304,26 @@ def render_keys(snapshot, size: tuple[int, int]) -> tuple[Image.Image, ...]:
     return _render_mole_keys(snapshot, size)
 
 
+def frame_write_order(snapshot) -> tuple[int, ...]:
+    """Order key writes so a multi-key reel is refreshed as one visual unit."""
+    count = snapshot.layout.key_count
+    if not isinstance(snapshot, NeonJackpotSnapshot):
+        return tuple(range(count))
+
+    preferred = (
+        index
+        for window in snapshot.slots.reel_windows
+        for index in window
+    )
+    ordered: list[int] = []
+    seen: set[int] = set()
+    for index in (*preferred, *range(count)):
+        if 0 <= index < count and index not in seen:
+            seen.add(index)
+            ordered.append(index)
+    return tuple(ordered)
+
+
 def touchscreen_hud(snapshot, size: tuple[int, int]) -> Image.Image:
     """Dispatch the optional Stream Deck + strip for the active game."""
     if isinstance(snapshot, CircuitSnapshot):

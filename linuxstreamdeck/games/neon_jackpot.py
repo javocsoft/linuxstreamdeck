@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 
@@ -25,6 +26,10 @@ SYMBOLS = (
     "seven",
     "wild",
 )
+# The weighted outcome strip may repeat symbols, but the animated reel must not:
+# one stable visual position per symbol is what lets a sprite travel continuously
+# across adjacent keys without changing identity halfway through the motion.
+DISPLAY_STRIP = SYMBOLS
 REEL_STRIP = (
     "cherry", "lemon", "star", "cherry", "bell", "lemon", "bolt",
     "cherry", "diamond", "star", "lemon", "seven", "bell", "cherry",
@@ -52,6 +57,14 @@ PAYTABLE_HINTS = (
     "SEVEN x50 + JACK",
     "2 CHERRY x1",
 )
+
+# The game loop targets 20 Hz, while a physical deck needs several USB writes
+# for one three-key-tall reel.  Keeping travel below one quarter of a key per
+# logical frame makes a symbol possible to follow instead of appearing to turn
+# into the next one between frames.
+MAX_REEL_SPEED = 4.5
+MAX_BRAKE_SPEED = 8.0
+REEL_STAGGER_SECONDS = 0.25
 
 
 @dataclass(frozen=True)
@@ -160,6 +173,7 @@ class NeonJackpotSnapshot:
     new_high_score: bool
     visible_symbols: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
     reel_symbols: tuple[str, str, str]
+    reel_positions: tuple[int, int, int]
     reel_stopped: tuple[bool, bool, bool]
     reel_offsets: tuple[float, float, float]
     held_reels: tuple[int, ...]
@@ -209,10 +223,15 @@ class NeonJackpotEngine:
         self._rng = rng or random.Random()
         self._reels = ["cherry", "lemon", "bell"]
         self._targets = list(self._reels)
-        self._start_positions = [0, 4, 8]
+        self._start_positions = [0, 1, 3]
+        self._target_positions = [0, 1, 3]
         self._stopped = [True, True, True]
         self._stop_announced = [True, True, True]
         self._stop_times = [float(now)] * 3
+        self._total_steps = [0, 0, 0]
+        self._segment_started = [float(now)] * 3
+        self._segment_travel = [0.0, 0.0, 0.0]
+        self._reel_speeds = [0.0, 0.0, 0.0]
         self._spin_started = float(now)
         self._effect_started = float(now)
         self._effect_deadline = float(now)
@@ -303,20 +322,22 @@ class NeonJackpotEngine:
     def snapshot(self, now: float) -> NeonJackpotSnapshot:
         now = float(now)
         symbols: list[tuple[str, ...]] = []
+        positions: list[int] = []
         offsets: list[float] = []
         centres: list[str] = []
         for reel, window in enumerate(self.slots.reel_windows):
-            centre, offset = self._visible_centre(reel, now)
-            centre_index = REEL_STRIP.index(centre)
+            centre_index, offset = self._visible_position(reel, now)
+            centre = DISPLAY_STRIP[centre_index]
             if len(window) == 1:
                 view = (centre,)
             else:
                 view = (
-                    REEL_STRIP[(centre_index - 1) % len(REEL_STRIP)],
+                    DISPLAY_STRIP[(centre_index - 1) % len(DISPLAY_STRIP)],
                     centre,
-                    REEL_STRIP[(centre_index + 1) % len(REEL_STRIP)],
+                    DISPLAY_STRIP[(centre_index + 1) % len(DISPLAY_STRIP)],
                 )
             symbols.append(view)
+            positions.append(centre_index)
             centres.append(centre)
             offsets.append(offset)
         effect_progress = 0.0
@@ -336,6 +357,7 @@ class NeonJackpotEngine:
             new_high_score=self.new_high_score,
             visible_symbols=tuple(symbols),  # type: ignore[arg-type]
             reel_symbols=tuple(centres),  # type: ignore[arg-type]
+            reel_positions=tuple(positions),  # type: ignore[arg-type]
             reel_stopped=tuple(self._stopped),  # type: ignore[arg-type]
             reel_offsets=tuple(offsets),  # type: ignore[arg-type]
             held_reels=tuple(sorted(self._holds or self._spin_holds)),
@@ -389,6 +411,7 @@ class NeonJackpotEngine:
         self._paytable_page = -1
         self._reels = ["cherry", "lemon", "bell"]
         self._targets = list(self._reels)
+        self._target_positions = [self._strip_index(symbol) for symbol in self._targets]
         self._stopped = [True, True, True]
         changed = self.credits > self.high_score
         if changed:
@@ -422,20 +445,59 @@ class NeonJackpotEngine:
             self._reels[reel] if reel in self._spin_holds else self._rng.choice(REEL_STRIP)
             for reel in range(3)
         ]
+        self._target_positions = [
+            self._strip_index(symbol) for symbol in self._targets
+        ]
         settings = DIFFICULTIES[self.difficulty]
         self._spin_started = float(now)
-        self._stop_times = [
-            float(now) + settings.spin_seconds * factor for factor in (0.66, 0.84, 1.0)
-        ]
         self._stopped = [reel in self._spin_holds for reel in range(3)]
         self._stop_announced = list(self._stopped)
+        self._total_steps = [0, 0, 0]
+        self._segment_started = [float(now)] * 3
+        self._segment_travel = [0.0, 0.0, 0.0]
+        self._reel_speeds = [0.0, 0.0, 0.0]
+        self._stop_times = [float(now)] * 3
+        previous_duration = 0.0
+        for reel, factor in enumerate((0.76, 0.96, 1.16)):
+            if self._stopped[reel]:
+                continue
+            # At least one complete stable visual strip passes every reel.  The
+            # target is selected from the weighted outcome strip above, but the
+            # displayed sprites always retain their identity while travelling.
+            total_steps = self._aligned_steps(reel, len(DISPLAY_STRIP))
+            duration = max(
+                settings.spin_seconds * factor,
+                total_steps / MAX_REEL_SPEED,
+                previous_duration + REEL_STAGGER_SECONDS,
+            )
+            self._total_steps[reel] = total_steps
+            self._reel_speeds[reel] = total_steps / duration
+            self._stop_times[reel] = float(now) + duration
+            previous_duration = duration
         return (EngineEvent(cue="spin"),)
 
     def _brake(self, reel: int | None, now: float) -> tuple[EngineEvent, ...]:
         if reel is None or self._stopped[reel]:
             return ()
         earliest = self._spin_started + 0.38 + reel * 0.08
-        self._stop_times[reel] = min(self._stop_times[reel], max(float(now) + 0.10, earliest))
+        current_steps = self._travel_at(reel, now)
+        total_steps = self._aligned_steps(reel, current_steps + 1.0)
+        remaining = total_steps - current_steps
+        duration = max(
+            0.22,
+            earliest - float(now),
+            remaining / MAX_BRAKE_SPEED,
+        )
+        new_stop = float(now) + duration
+        if new_stop >= self._stop_times[reel]:
+            return ()
+        # Start a new constant-speed segment from the exact current position;
+        # changing the rate without this anchor would make the strip jump.
+        self._segment_travel[reel] = current_steps
+        self._segment_started[reel] = float(now)
+        self._reel_speeds[reel] = remaining / duration
+        self._total_steps[reel] = total_steps
+        self._stop_times[reel] = new_stop
         return (EngineEvent(cue="brake"),)
 
     def _settle(self, now: float, *, allow_nudge: bool) -> tuple[EngineEvent, ...]:
@@ -486,8 +548,9 @@ class NeonJackpotEngine:
         if not self.nudges:
             return ()
         position = self._strip_index(self._reels[reel])
-        self._reels[reel] = REEL_STRIP[(position + 1) % len(REEL_STRIP)]
+        self._reels[reel] = DISPLAY_STRIP[(position + 1) % len(DISPLAY_STRIP)]
         self._targets[reel] = self._reels[reel]
+        self._target_positions[reel] = self._strip_index(self._reels[reel])
         self.nudges = 0
         return (EngineEvent(cue="nudge"), *self._settle(now, allow_nudge=False))
 
@@ -521,18 +584,38 @@ class NeonJackpotEngine:
                 return reel
         return None
 
-    def _visible_centre(self, reel: int, now: float) -> tuple[str, float]:
+    def _visible_position(self, reel: int, now: float) -> tuple[int, float]:
         if self.phase != PHASE_SPINNING or self._stopped[reel]:
-            return self._reels[reel], 0.0
-        elapsed = max(0.0, float(now) - self._spin_started)
-        travel = elapsed * (15.0 + reel * 2.2)
+            return self._strip_index(self._reels[reel]), 0.0
+        if float(now) >= self._stop_times[reel]:
+            return self._target_positions[reel], 0.0
+        travel = self._travel_at(reel, now)
         step = int(travel)
-        return REEL_STRIP[(self._start_positions[reel] + step) % len(REEL_STRIP)], travel % 1.0
+        return (
+            (self._start_positions[reel] + step) % len(DISPLAY_STRIP),
+            travel % 1.0,
+        )
+
+    def _travel_at(self, reel: int, now: float) -> float:
+        elapsed = max(0.0, float(now) - self._segment_started[reel])
+        return min(
+            self._segment_travel[reel] + elapsed * self._reel_speeds[reel],
+            self._total_steps[reel],
+        )
+
+    def _aligned_steps(self, reel: int, minimum: float) -> int:
+        size = len(DISPLAY_STRIP)
+        delta = (
+            self._target_positions[reel] - self._start_positions[reel]
+        ) % size
+        cycles = max(0, math.ceil((float(minimum) - delta) / size))
+        steps = delta + cycles * size
+        return steps if steps > 0 else size
 
     @staticmethod
     def _strip_index(symbol: str) -> int:
         try:
-            return REEL_STRIP.index(symbol)
+            return DISPLAY_STRIP.index(symbol)
         except ValueError:
             return 0
 

@@ -20,7 +20,7 @@ from .neon_relay import NeonRelayEngine
 from .neon_jackpot import NeonJackpotEngine
 from .pulse_memory import PulseMemoryEngine
 from .tic_tac_toe import TicTacToeEngine
-from .render import render_keys, to_png_bytes, touchscreen_hud
+from .render import frame_write_order, render_keys, to_png_bytes, touchscreen_hud
 
 log = logging.getLogger(__name__)
 
@@ -356,7 +356,8 @@ class GameManager:
 
     def _paint(self, snapshot) -> None:
         images = render_keys(snapshot, tuple(self.deck.image_size))
-        for index, image in enumerate(images):
+        for index in frame_write_order(snapshot):
+            image = images[index]
             png = to_png_bytes(image)
             if self._last_png.get(index) == png:
                 continue

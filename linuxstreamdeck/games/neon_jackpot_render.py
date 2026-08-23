@@ -15,7 +15,7 @@ from .neon_jackpot import (
     PHASE_CELEBRATE,
     PHASE_READY,
     PHASE_SPINNING,
-    REEL_STRIP,
+    DISPLAY_STRIP,
     NeonJackpotSnapshot,
 )
 from .rendering import BG, CYAN, GOLD, GREEN, INK, RED, game_font, lobby_control
@@ -52,22 +52,7 @@ def _paste_symbol(
     image.paste(sprite, (x, y + (slot_height - sprite.height) // 2), sprite)
 
 
-def _next_symbol(symbol: str) -> str:
-    try:
-        position = REEL_STRIP.index(symbol)
-    except ValueError:
-        position = 0
-    return REEL_STRIP[(position + 1) % len(REEL_STRIP)]
-
-
-def _reel_key(
-    snapshot: NeonJackpotSnapshot,
-    reel: int,
-    symbol: str,
-    size: tuple[int, int],
-    *,
-    payline: bool,
-) -> Image.Image:
+def _reel_background(size: tuple[int, int]) -> Image.Image:
     width, height = size
     image = Image.new("RGB", size, PANEL)
     draw = ImageDraw.Draw(image)
@@ -76,26 +61,31 @@ def _reel_key(
         draw.line((x, 0, x, height), fill="#0b1b18", width=1)
     for y in range(0, height, step):
         draw.line((0, y, width, y), fill="#0b1b18", width=1)
+    return image
 
-    offset = snapshot.reel_offsets[reel] if snapshot.phase == PHASE_SPINNING else 0.0
-    if offset:
-        current_y = -round(offset * height)
-        _paste_symbol(image, symbol, current_y, height)
-        _paste_symbol(image, _next_symbol(symbol), current_y + height, height)
-    else:
-        _paste_symbol(image, symbol, 0, height)
+
+def _decorate_reel_key(
+    image: Image.Image,
+    snapshot: NeonJackpotSnapshot,
+    reel: int,
+    *,
+    payline: bool,
+) -> Image.Image:
+    width, height = image.size
+    draw = ImageDraw.Draw(image)
 
     held = reel in snapshot.held_reels
     if held:
         draw.rounded_rectangle(
             (2, 2, width - 3, height - 3),
-            radius=max(5, min(size) // 10),
+            radius=max(5, min(image.size) // 10),
             outline=CYAN,
-            width=max(2, min(size) // 25),
+            width=max(2, min(image.size) // 25),
         )
-        font = game_font(max(8, height // 9))
-        draw.text((4, 3), "HOLD", font=font, fill=CYAN)
-    elif snapshot.nudges and snapshot.phase == PHASE_READY:
+        if payline:
+            font = game_font(max(8, height // 9))
+            draw.text((4, 3), "HOLD", font=font, fill=CYAN)
+    elif snapshot.nudges and snapshot.phase == PHASE_READY and payline:
         font = game_font(max(8, height // 9))
         draw.text((4, 3), "NUDGE", font=font, fill=GOLD)
 
@@ -104,9 +94,9 @@ def _reel_key(
         draw.line((0, height // 2, width, height // 2), fill=colour, width=2)
         draw.rounded_rectangle(
             (1, 1, width - 2, height - 2),
-            radius=max(5, min(size) // 10),
+            radius=max(5, min(image.size) // 10),
             outline=colour,
-            width=max(1, min(size) // 30),
+            width=max(1, min(image.size) // 30),
         )
     if (
         snapshot.phase == PHASE_CELEBRATE
@@ -117,11 +107,56 @@ def _reel_key(
         colour = "#fff3a8" if pulse > 0.45 else GOLD
         draw.rounded_rectangle(
             (2, 2, width - 3, height - 3),
-            radius=max(5, min(size) // 10),
+            radius=max(5, min(image.size) // 10),
             outline=colour,
-            width=max(2, min(size) // 18),
+            width=max(2, min(image.size) // 18),
         )
     return image
+
+
+def _compact_reel_key(
+    snapshot: NeonJackpotSnapshot,
+    reel: int,
+    size: tuple[int, int],
+) -> Image.Image:
+    """Scroll one exact strip sequence inside a compact single-key reel."""
+    height = size[1]
+    image = _reel_background(size)
+    position = snapshot.reel_positions[reel]
+    offset = snapshot.reel_offsets[reel]
+    current_y = -round(offset * height)
+    _paste_symbol(image, DISPLAY_STRIP[position], current_y, height)
+    if offset:
+        _paste_symbol(
+            image,
+            DISPLAY_STRIP[(position + 1) % len(DISPLAY_STRIP)],
+            current_y + height,
+            height,
+        )
+    return _decorate_reel_key(image, snapshot, reel, payline=True)
+
+
+def _vertical_reel_keys(
+    snapshot: NeonJackpotSnapshot,
+    reel: int,
+    size: tuple[int, int],
+) -> tuple[Image.Image, Image.Image, Image.Image]:
+    """Render one continuous tall strip, then split it over three keys."""
+    width, height = size
+    strip = _reel_background((width, height * 3))
+    position = snapshot.reel_positions[reel]
+    offset = snapshot.reel_offsets[reel]
+    for relative in (-1, 0, 1, 2):
+        symbol = DISPLAY_STRIP[(position + relative) % len(DISPLAY_STRIP)]
+        y = round((relative + 1 - offset) * height)
+        _paste_symbol(strip, symbol, y, height)
+    images = []
+    for row in range(3):
+        tile = strip.crop((0, row * height, width, (row + 1) * height))
+        images.append(
+            _decorate_reel_key(tile, snapshot, reel, payline=row == 1)
+        )
+    return tuple(images)  # type: ignore[return-value]
 
 
 def _ambient_key(index: int, size: tuple[int, int]) -> Image.Image:
@@ -218,21 +253,21 @@ def render_neon_jackpot_keys(
             snapshot.layout.sound_key,
             snapshot.layout.record_key,
         }
-        window_positions = {
-            key: (reel, row)
-            for reel, window in enumerate(snapshot.slots.reel_windows)
-            for row, key in enumerate(window)
-        }
+        reel_images: dict[int, Image.Image] = {}
+        if snapshot.phase not in (PHASE_LOBBY, PHASE_RESULTS):
+            for reel, window in enumerate(snapshot.slots.reel_windows):
+                rendered = (
+                    (_compact_reel_key(snapshot, reel, size),)
+                    if len(window) == 1
+                    else _vertical_reel_keys(snapshot, reel, size)
+                )
+                reel_images.update(zip(window, rendered))
         for index in range(snapshot.layout.key_count):
             if snapshot.phase in (PHASE_LOBBY, PHASE_RESULTS):
                 control = lobby_control(snapshot, index, size, f"Best {snapshot.high_score}")
                 image = control if control is not None else _ambient_key(index, size)
-            elif index in window_positions:
-                reel, row = window_positions[index]
-                window = snapshot.visible_symbols[reel]
-                symbol = window[min(row, len(window) - 1)]
-                payline = index == snapshot.slots.reel_keys[reel]
-                image = _reel_key(snapshot, reel, symbol, size, payline=payline)
+            elif index in reel_images:
+                image = reel_images[index]
             else:
                 image = _control_key(snapshot, index, size) or _ambient_key(index, size)
             images.append(image)

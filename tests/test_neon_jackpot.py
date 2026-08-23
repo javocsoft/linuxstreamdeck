@@ -17,7 +17,7 @@ from linuxstreamdeck.games.neon_jackpot import (
     slot_layout,
 )
 from linuxstreamdeck.games.neon_jackpot_render import ASSET_DIR
-from linuxstreamdeck.games.render import render_keys, touchscreen_hud
+from linuxstreamdeck.games.render import frame_write_order, render_keys, touchscreen_hud
 
 
 class _OutcomeRandom:
@@ -72,6 +72,17 @@ class NeonJackpotEngineTests(unittest.TestCase):
         self.assertGreater(engine.last_win, 100)
         self.assertIn("jackpot", {event.cue for event in events})
 
+    def test_every_reel_animation_lands_on_its_predetermined_symbol(self) -> None:
+        engine = self._engine(("diamond", "seven", "wild"))
+        engine.press(engine.slots.spin_key, 1.0)
+        for step, key in enumerate(engine.slots.reel_keys):
+            engine.press(key, 1.45 + step * 0.1)
+
+        for reel, stop_at in enumerate(engine._stop_times):
+            snapshot = engine.snapshot(stop_at)
+            self.assertEqual(snapshot.reel_symbols[reel], engine._targets[reel])
+            self.assertEqual(snapshot.reel_offsets[reel], 0.0)
+
     def test_two_holds_are_kept_for_exactly_one_spin(self) -> None:
         engine = self._engine(("diamond",))
         original = tuple(engine._reels)
@@ -88,8 +99,9 @@ class NeonJackpotEngineTests(unittest.TestCase):
     def test_a_losing_spin_can_award_one_nudge(self) -> None:
         engine = self._engine(("cherry", "lemon", "star"), nudge=0.0)
         engine.press(engine.slots.spin_key, 1.0)
-        engine.tick(4.0)
-        engine.tick(5.0)
+        stopped_at = max(engine._stop_times)
+        engine.tick(stopped_at + 0.01)
+        engine.tick(stopped_at + 1.1)
 
         self.assertEqual(engine.phase, PHASE_READY)
         self.assertEqual(engine.nudges, 1)
@@ -100,7 +112,7 @@ class NeonJackpotEngineTests(unittest.TestCase):
     def test_three_bolts_award_free_spins_and_multiplier(self) -> None:
         engine = self._engine(("bolt", "bolt", "bolt"))
         engine.press(engine.slots.spin_key, 1.0)
-        engine.tick(4.0)
+        engine.tick(max(engine._stop_times) + 0.01)
 
         self.assertEqual(engine.free_spins, 3)
         self.assertEqual(engine.multiplier, 2)
@@ -196,6 +208,55 @@ class NeonJackpotRenderTests(unittest.TestCase):
 
         self.assertEqual(tuple(engine._targets), targets)
         self.assertIsNotNone(ImageChops.difference(first, second).getbbox())
+
+    def test_reels_move_by_less_than_one_quarter_key_per_logical_frame(self) -> None:
+        engine = NeonJackpotEngine(
+            game_layout(15, 5),
+            rng=random.Random(4),
+            now=0.0,
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        engine.press(engine.slots.spin_key, 0.1)
+
+        self.assertLess(max(engine._reel_speeds) * 0.05, 0.25)
+
+    def test_vertical_reel_is_continuous_across_a_strip_step(self) -> None:
+        engine = NeonJackpotEngine(
+            game_layout(15, 5),
+            rng=random.Random(4),
+            now=0.0,
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        engine.press(engine.slots.spin_key, 0.1)
+        speed = engine._reel_speeds[0]
+        before = 0.1 + 0.999 / speed
+        after = 0.1 + 1.001 / speed
+
+        frames = [
+            render_keys(engine.snapshot(moment), (72, 72))
+            for moment in (before, after)
+        ]
+        stacks = []
+        for frame in frames:
+            stack = Image.new("RGB", (72, 216))
+            for row, key in enumerate(engine.slots.reel_windows[0]):
+                stack.paste(frame[key], (0, row * 72))
+            stacks.append(stack)
+
+        self.assertEqual(stacks[0].tobytes(), stacks[1].tobytes())
+
+    def test_physical_writes_group_each_vertical_reel(self) -> None:
+        engine = NeonJackpotEngine(game_layout(15, 5), now=0.0)
+        engine.press(engine.layout.start_key, 0.0)
+        snapshot = engine.snapshot(0.1)
+
+        order = frame_write_order(snapshot)
+
+        expected_reels = tuple(
+            key for window in engine.slots.reel_windows for key in window
+        )
+        self.assertEqual(order[:9], expected_reels)
+        self.assertEqual(tuple(sorted(order)), tuple(range(15)))
 
     def test_plus_hud_contains_visible_reels_and_stats(self) -> None:
         engine = NeonJackpotEngine(game_layout(8, 4, True), now=0.0)
