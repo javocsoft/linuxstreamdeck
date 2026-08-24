@@ -66,6 +66,8 @@ maintenance contract.
   and manual preview preserved, clean-exit display
   mode/render/fallback/HID ordering and portable custom images, grid-DnD
   gesture/payload validation, status-icon pixmap/name fallback compatibility,
+  theme-independent dbusmenu PNG icons for fixed commands, deliberately
+  text-only game rows and the icon-failure fallback,
   built-in game catalog/engine/settings/render-dispatch agreement,
   input/display ownership, pure-engine boundaries, adaptive layouts, isolated
   per-game asset/cue/package mappings, bounded audio, screen-saver reason

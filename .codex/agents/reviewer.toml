@@ -60,7 +60,10 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    pixmaps, and do not alter the original hicolor SVG used by the launcher and
    dock. When those pixels load, `IconName` must stay empty so COSMIC cannot
    replace them after a failed theme lookup; when loading fails, the theme name
-   must remain as the fallback.
+   must remain as the fallback. Open, Profile, Games, Arcade, Stop and Quit must
+   publish their bundled MDI artwork as theme-independent 16x16 PNG `icon-data`
+   and draw under the shared `RENDER_LOCK`. Individual game rows must remain
+   text-only, and every entry must remain usable if icon rendering fails.
 8. **EventBus threading.** Background emitters must reach UI subscribers through
    the dispatcher. Event payloads must match the documented topic contract.
 9. **Feedback colors.** OBS feedback should reuse shared state color constants.

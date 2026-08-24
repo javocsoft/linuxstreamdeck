@@ -3,8 +3,8 @@
 GTK 4 removed the old tray API, so the icon is published directly on D-Bus with
 the two interfaces every modern status area speaks: `org.kde.StatusNotifierItem`
 for the icon itself and `com.canonical.dbusmenu` for its menu. This needs no
-dependency beyond the GIO bindings the application already uses, and works on
-COSMIC, KDE and any GNOME session with an AppIndicator extension.
+tray-specific dependency and works on COSMIC, KDE and any GNOME session with an
+AppIndicator extension.
 
 Despite living in `ui/`, this module creates no GTK widgets. D-Bus method calls
 arrive on the thread-default main context captured at registration time, which
@@ -18,14 +18,17 @@ import logging
 import os
 from collections.abc import Callable
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 import gi
+from PIL import Image, ImageDraw
 
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib  # noqa: E402
 
 from .. import APP_ID, APP_NAME
+from ..core.icons import RENDER_LOCK, library as icon_library
 from ..games.catalog import GAME_BY_ID
 
 log = logging.getLogger(__name__)
@@ -75,6 +78,67 @@ _GAME_IDS = {
 # D-Bus property read needlessly large.
 TRAY_ICON_SIZES = (16, 22, 24, 32, 48)
 IconPixmap = tuple[int, int, bytes]
+
+# Menu icons are sent as complete PNG data instead of icon-theme names. That
+# makes the fixed menu landmarks independent of the host distribution even when
+# the desktop theme does not contain a matching glyph. Each tuple is
+# (Material Design Icons name, background, foreground).
+MENU_ICON_SIZE = 16
+_MENU_ICON_SCALE = 3
+_MENU_ICON_SPECS: dict[str, tuple[str, str, str]] = {
+    "open": ("application-outline", "#3584E4", "#FFFFFF"),
+    "profile": ("account-circle-outline", "#8F6BE8", "#FFFFFF"),
+    "games": ("gamepad-variant-outline", "#169B8F", "#FFFFFF"),
+    "arcade": ("creation", "#F6C344", "#24201A"),
+    "stop": ("stop-circle-outline", "#E64F5F", "#FFFFFF"),
+    "quit": ("power", "#6B7280", "#FFFFFF"),
+}
+
+
+@lru_cache(maxsize=len(_MENU_ICON_SPECS))
+def _menu_icon_png(icon_key: str) -> bytes:
+    """Render one compact, theme-independent dbusmenu icon as PNG bytes."""
+    spec = _MENU_ICON_SPECS.get(icon_key)
+    if spec is None:
+        return b""
+
+    glyph_name, background, foreground = spec
+    scale = _MENU_ICON_SCALE
+    canvas_size = MENU_ICON_SIZE * scale
+    glyph_size = 11 * scale
+    try:
+        # The icon library uses the same lock internally; it is deliberately
+        # reentrant so composing and encoding the complete PNG stays serialized
+        # with every other Pillow/FreeType renderer in the application.
+        with RENDER_LOCK:
+            canvas = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(canvas)
+            draw.rounded_rectangle(
+                (1, 1, canvas_size - 2, canvas_size - 2),
+                radius=4 * scale,
+                fill=background,
+                outline="#252A33",
+                width=scale,
+            )
+            glyph = icon_library.render(
+                f"mdi:{glyph_name}", glyph_size, foreground
+            )
+            if glyph is None:
+                return b""
+            offset = ((canvas_size - glyph_size) // 2,) * 2
+            canvas.alpha_composite(glyph, offset)
+            canvas = canvas.resize(
+                (MENU_ICON_SIZE, MENU_ICON_SIZE), Image.Resampling.LANCZOS
+            )
+            output = BytesIO()
+            canvas.save(output, format="PNG", optimize=True)
+            return output.getvalue()
+    except Exception:
+        # The menu must remain usable even if a damaged package is missing its
+        # bundled icon font or a platform Pillow build cannot encode PNG.
+        log.debug("Could not render dbusmenu icon %s", icon_key, exc_info=True)
+        return b""
+
 
 _ITEM_XML = """
 <node><interface name="org.kde.StatusNotifierItem">
@@ -310,11 +374,12 @@ def menu_items(
 ) -> list[dict]:
     """Flat description of the menu, used to build the layout and for tests."""
     items: list[dict] = [
-        {"id": OPEN_ID, "label": "Open"},
+        {"id": OPEN_ID, "label": "Open", "icon": "open"},
         {"id": SEPARATOR_BEFORE_PROFILES_ID, "separator": True},
         {
             "id": PROFILES_ID,
             "label": "Profile",
+            "icon": "profile",
             "enabled": bool(profiles) and not game_active,
             "children": [
                 {
@@ -329,20 +394,27 @@ def menu_items(
         {
             "id": GAMES_ID,
             "label": "Games",
+            "icon": "games",
             "children": (
                 [
                     {
                         "id": ARCADE_SETTINGS_ID,
                         "label": f"Arcade — {int(arcade_balance)} Sparks",
+                        "icon": "arcade",
                     },
                     {"id": SEPARATOR_BEFORE_GAMES_ID, "separator": True},
-                    {"id": STOP_GAME_ID, "label": f"Stop {game_name or 'game'}"},
+                    {
+                        "id": STOP_GAME_ID,
+                        "label": f"Stop {game_name or 'game'}",
+                        "icon": "stop",
+                    },
                 ]
                 if game_active
                 else [
                     {
                         "id": ARCADE_SETTINGS_ID,
                         "label": f"Arcade — {int(arcade_balance)} Sparks",
+                        "icon": "arcade",
                     },
                     {"id": SEPARATOR_BEFORE_GAMES_ID, "separator": True},
                     *[
@@ -361,7 +433,7 @@ def menu_items(
             ),
         },
         {"id": SEPARATOR_BEFORE_QUIT_ID, "separator": True},
-        {"id": QUIT_ID, "label": "Quit"},
+        {"id": QUIT_ID, "label": "Quit", "icon": "quit"},
     ]
     return items
 
@@ -395,6 +467,11 @@ def _properties(item: dict) -> dict[str, GLib.Variant]:
         properties["toggle-state"] = GLib.Variant(
             "i", 1 if item.get("toggled") else 0
         )
+    if icon_data := _menu_icon_png(item.get("icon", "")):
+        # `icon-data` is the standard dbusmenu byte-array property. PNG keeps
+        # alpha and colour intact on COSMIC, KDE and AppIndicator hosts without
+        # assuming anything about their installed icon theme.
+        properties["icon-data"] = GLib.Variant("ay", icon_data)
     return properties
 
 

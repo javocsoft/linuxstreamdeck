@@ -129,7 +129,9 @@ Never trust a documentation claim without checking its source. Verify at least:
   rendering/wake/OBS-output-suppression/monotonic-handoff/thread lifecycle,
   built-in game input/display exclusivity and restore/shutdown lifecycle,
   clean-exit display fallback/HID ordering, grid-level validated DnD, isolated
-  config experiments and the single-instance GUI rule.
+  config experiments, theme-independent dbusmenu icons for fixed commands,
+  deliberately text-only game rows, the icon-failure fallback, and the
+  single-instance GUI rule.
 - **Device facts:** supported device id, key count, grid columns, render size,
   startup/screen-saver/exit-display frame layouts, brightness bounds, connection
   publication order and device-worker shutdown ordering.

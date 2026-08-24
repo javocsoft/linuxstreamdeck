@@ -1799,6 +1799,20 @@ prefer the name, and COSMIC can replace a valid pixmap with a generic placeholde
 when its theme lookup fails. Failure to locate or decode the SVG falls back to
 the named icon instead.
 
+Menu-item icons use the separate standard dbusmenu `icon-data` property. Open,
+Profile, Games, Arcade, Stop and Quit carry distinct 16x16 coloured PNGs rendered
+from the bundled MDI font. Individual game rows are deliberately text-only: their
+price and unlock labels are already information-dense, and repeating one icon per
+title makes the submenu busier without improving navigation. Never replace the
+fixed icons with `icon-name`: the host desktop is not guaranteed to provide the
+requested glyph, and source, Debian, Flatpak and AppImage installs must look the
+same without a theme-specific dependency. `_menu_icon_png()` supersamples before
+reducing to the published size, is cached, and holds the shared reentrant
+`RENDER_LOCK` through Pillow drawing, MDI rendering and PNG encoding. Missing font
+data or a PNG-encoding failure must omit only that item's `icon-data`; the text
+entry and the rest of the menu remain usable. Hosts that ignore optional item
+icons receive the same complete text menu.
+
 `TrayIcon.start()` exports both objects, owns an
 `org.kde.StatusNotifierItem-<pid>-1` bus name and then watches the watcher name,
 so the icon survives a panel restart and can be published before the status area
@@ -3668,6 +3682,11 @@ ignored and you will chase a ghost.
    `TypeError: Expected GLib.Variant, but got str`. Assemble such replies with
    `GLib.Variant.new_tuple(...)` instead. This only shows up on a real D-Bus call,
    never when building the layout in isolation, so keep the reply-shape test.
+   Menu-item artwork is embedded as 16x16 PNG `icon-data`, never resolved through
+   the host icon theme. Keep Open, Profile, Games, Arcade, Stop and Quit mapped to
+   distinct bundled MDI glyphs, perform their Pillow work under the shared
+   `RENDER_LOCK`, and fail open to the text-only item if rendering fails. Keep
+   individual game rows text-only so their price and unlock labels stay compact.
 
 17. **Hiding to the status area must always be reversible.** Keep
    `hides_on_close()` as the only decision point and keep all three of its

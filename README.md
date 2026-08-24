@@ -991,6 +991,12 @@ does and whether LinuxStreamDeck starts with your session.
 Clicking the status icon opens a menu to **switch profile**, **open the window**,
 launch a built-in **Game** and **quit**. Switching a profile or starting a game
 from there still protects unsaved key changes, reopening the window if needed.
+Open, Profile, Games, Arcade and Quit have compact coloured icons embedded by
+LinuxStreamDeck; Stop has one while a game is active. Their appearance does not
+depend on the desktop's installed icon theme. The individual game rows stay
+text-only so the longer price and unlock labels remain compact and uncluttered.
+A status-menu host that does not display item icons still presents the complete
+text menu.
 
 ### Playing the built-in games
 

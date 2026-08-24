@@ -32,6 +32,7 @@ from linuxstreamdeck.games import (
 )
 from linuxstreamdeck.games import render as game_render
 from linuxstreamdeck.games import rendering as game_rendering
+from linuxstreamdeck.ui import tray
 
 
 def _clear_font_caches() -> None:
@@ -50,6 +51,7 @@ def _clear_font_caches() -> None:
         game_render._font,
         game_render._mole,
         game_rendering.game_font,
+        tray._menu_icon_png,
     ):
         cached.cache_clear()
 
@@ -57,6 +59,8 @@ def _clear_font_caches() -> None:
 def _render_everything() -> None:
     """Touch every path that draws text or holds the render lock."""
     icons.library.render("mdi:play", 48, "#ffffff")
+    for icon_key in tray._MENU_ICON_SPECS:
+        tray._menu_icon_png(icon_key)
     renderer.compose((72, 72), label="Live", icon_path="mdi:play", badge="RUN")
     renderer.compose((72, 72), label="Timer", center_text="00:12")
     renderer.compose((72, 72), label="Live", image=_preview_frame(), active=True)
@@ -239,6 +243,7 @@ class RenderLockTests(unittest.TestCase):
             tic_tac_toe_render, mastermind_render,
             neon_jackpot_render,
             neon_relay_render,
+            tray,
         )
         with patch.object(ImageDraw, "Draw", guarded_draw):
             with ExitStack() as stack:
@@ -264,6 +269,7 @@ class RenderLockTests(unittest.TestCase):
             tic_tac_toe_render, mastermind_render,
             neon_jackpot_render,
             neon_relay_render,
+            tray,
         ):
             self.assertIs(
                 module.RENDER_LOCK,

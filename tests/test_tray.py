@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import unittest
+from io import BytesIO
 
 from unittest.mock import patch
 
 from gi.repository import Gio, GLib
+from PIL import Image
 
 from linuxstreamdeck import APP_ID
 from linuxstreamdeck.ui import tray
@@ -28,7 +30,11 @@ class MenuItemTests(unittest.TestCase):
         self.assertEqual(
             idle_games["children"][:2],
             [
-                {"id": tray.ARCADE_SETTINGS_ID, "label": "Arcade — 250 Sparks"},
+                {
+                    "id": tray.ARCADE_SETTINGS_ID,
+                    "label": "Arcade — 250 Sparks",
+                    "icon": "arcade",
+                },
                 {"id": tray.SEPARATOR_BEFORE_GAMES_ID, "separator": True},
             ],
         )
@@ -41,7 +47,10 @@ class MenuItemTests(unittest.TestCase):
             ),
         )
         self.assertIn(
-            {"id": tray.MOLE_SMASH_ID, "label": "Mole Smash — 10 Sparks"},
+            {
+                "id": tray.MOLE_SMASH_ID,
+                "label": "Mole Smash — 10 Sparks",
+            },
             game_entries,
         )
         self.assertIn(
@@ -54,9 +63,17 @@ class MenuItemTests(unittest.TestCase):
         self.assertEqual(
             active_games["children"],
             [
-                {"id": tray.ARCADE_SETTINGS_ID, "label": "Arcade — 250 Sparks"},
+                {
+                    "id": tray.ARCADE_SETTINGS_ID,
+                    "label": "Arcade — 250 Sparks",
+                    "icon": "arcade",
+                },
                 {"id": tray.SEPARATOR_BEFORE_GAMES_ID, "separator": True},
-                {"id": tray.STOP_GAME_ID, "label": "Stop Mole Smash"},
+                {
+                    "id": tray.STOP_GAME_ID,
+                    "label": "Stop Mole Smash",
+                    "icon": "stop",
+                },
             ],
         )
         profile = next(item for item in active if item["id"] == tray.PROFILES_ID)
@@ -69,10 +86,50 @@ class MenuItemTests(unittest.TestCase):
         self.assertEqual(
             games["children"],
             [
-                {"id": tray.ARCADE_SETTINGS_ID, "label": "Arcade — 250 Sparks"},
+                {
+                    "id": tray.ARCADE_SETTINGS_ID,
+                    "label": "Arcade — 250 Sparks",
+                    "icon": "arcade",
+                },
                 {"id": tray.SEPARATOR_BEFORE_GAMES_ID, "separator": True},
-                {"id": tray.STOP_GAME_ID, "label": "Stop Pulse Memory"},
+                {
+                    "id": tray.STOP_GAME_ID,
+                    "label": "Stop Pulse Memory",
+                    "icon": "stop",
+                },
             ],
+        )
+
+    def test_sections_and_fixed_commands_have_portable_icons(self) -> None:
+        idle = tray.menu_items(PROFILES, 0)
+        active = tray.menu_items(PROFILES, 0, True)
+        idle_by_id = {item["id"]: item for item in tray._flatten(idle)}
+        active_by_id = {item["id"]: item for item in tray._flatten(active)}
+        expected = {
+            tray.OPEN_ID,
+            tray.PROFILES_ID,
+            tray.GAMES_ID,
+            tray.ARCADE_SETTINGS_ID,
+            tray.QUIT_ID,
+        }
+
+        self.assertTrue(expected <= idle_by_id.keys())
+        self.assertTrue(
+            all(
+                idle_by_id[item_id]["icon"] in tray._MENU_ICON_SPECS
+                for item_id in expected
+            )
+        )
+        self.assertEqual(active_by_id[tray.STOP_GAME_ID]["icon"], "stop")
+
+    def test_individual_game_rows_stay_text_only(self) -> None:
+        items_by_id = {
+            item["id"]: item
+            for item in tray._flatten(tray.menu_items(PROFILES, 0))
+        }
+
+        self.assertTrue(
+            all("icon" not in items_by_id[item_id] for item_id in tray._GAME_IDS)
         )
 
     def test_every_profile_becomes_a_radio_entry(self) -> None:
@@ -163,6 +220,38 @@ class PropertyTests(unittest.TestCase):
         self.assertTrue(
             all(isinstance(v, GLib.Variant) for v in properties.values())
         )
+
+    def test_icon_is_embedded_as_png_instead_of_using_the_system_theme(self) -> None:
+        properties = tray._properties(
+            {"id": tray.GAMES_ID, "label": "Games", "icon": "games"}
+        )
+
+        self.assertEqual(properties["icon-data"].get_type_string(), "ay")
+        self.assertTrue(bytes(properties["icon-data"].unpack()).startswith(b"\x89PNG"))
+        self.assertNotIn("icon-name", properties)
+
+    def test_missing_icon_data_never_breaks_the_menu_entry(self) -> None:
+        properties = tray._properties(
+            {"id": 999, "label": "Still usable", "icon": "not-bundled"}
+        )
+
+        self.assertEqual(properties["label"].unpack(), "Still usable")
+        self.assertNotIn("icon-data", properties)
+
+
+class MenuIconTests(unittest.TestCase):
+    def test_every_icon_is_a_decodable_png_at_the_exact_menu_size(self) -> None:
+        for icon_key in tray._MENU_ICON_SPECS:
+            with self.subTest(icon=icon_key):
+                data = tray._menu_icon_png(icon_key)
+                image = Image.open(BytesIO(data))
+
+                self.assertEqual(image.format, "PNG")
+                self.assertEqual(image.mode, "RGBA")
+                self.assertEqual(
+                    image.size, (tray.MENU_ICON_SIZE, tray.MENU_ICON_SIZE)
+                )
+                self.assertIsNotNone(image.getbbox())
 
 
 class IconPixmapTests(unittest.TestCase):
@@ -516,6 +605,36 @@ class LateStatusAreaTests(unittest.TestCase):
             context.iteration(False)
         return predicate()
 
+    def _get_exported_layout(self) -> GLib.Variant:
+        replies: list[GLib.Variant] = []
+        errors: list[Exception] = []
+
+        def finished(connection, result) -> None:
+            try:
+                replies.append(connection.call_finish(result))
+            except Exception as error:
+                errors.append(error)
+
+        self.connection.call(
+            self.icon._bus_name,
+            tray.MENU_PATH,
+            "com.canonical.dbusmenu",
+            "GetLayout",
+            GLib.Variant("(iias)", (tray.ROOT_ID, -1, [])),
+            GLib.VariantType("(u(ia{sv}av))"),
+            Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+            finished,
+        )
+        self.assertTrue(
+            self._run_until(lambda: bool(replies or errors)),
+            "the exported dbusmenu layout did not reply",
+        )
+        if errors:
+            raise errors[0]
+        return replies[0]
+
     def test_icon_registers_when_the_status_area_appears_later(self) -> None:
         self.icon = tray.TrayIcon(
             on_open=lambda: None,
@@ -552,6 +671,38 @@ class LateStatusAreaTests(unittest.TestCase):
         GLib.idle_add(lambda: (ticked.append(True), False)[1])
 
         self.assertTrue(self._run_until(lambda: bool(ticked)))
+
+    def test_exported_layout_carries_decodable_menu_icon_data(self) -> None:
+        self.icon = tray.TrayIcon(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            on_select_profile=lambda _index: None,
+            profiles=lambda: (["General"], 0),
+        )
+        self.assertTrue(self.icon.start())
+        self._start_fake_status_area()
+        self.assertTrue(self._run_until(lambda: self.icon.registered))
+
+        _revision, layout = self._get_exported_layout().unpack()
+        _root_id, _root_properties, children = layout
+        games = next(child for child in children if child[0] == tray.GAMES_ID)
+        entries = [
+            child
+            for child in (*children, *games[2])
+            if child[1].get("icon-data") is not None
+        ]
+
+        self.assertEqual(len(entries), 5)
+        for _item_id, properties, _children in entries:
+            self.assertTrue(bytes(properties["icon-data"]).startswith(b"\x89PNG"))
+        game_rows = [child for child in games[2] if child[0] in tray._GAME_IDS]
+        self.assertEqual(len(game_rows), len(tray._GAME_IDS))
+        self.assertTrue(
+            all(
+                "icon-data" not in properties
+                for _item, properties, _children in game_rows
+            )
+        )
 
 
 if __name__ == "__main__":

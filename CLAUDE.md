@@ -77,6 +77,11 @@ of truth; everything here is Claude-specific and additive.
   in `config.json`. Never nest a built `GLib.Variant` inside a format string when
   replying to dbusmenu. Preserve the multi-size ARGB32 `IconPixmap` publication:
   leave `IconName` empty when the pixels load and use the name only as fallback.
+  Keep fixed menu-item artwork for Open, Profile, Games, Arcade, Stop and Quit as
+  embedded 16x16 PNG `icon-data`, rendered from bundled MDI glyphs under the
+  shared `RENDER_LOCK`; never replace it with host-theme names. Individual game
+  rows are deliberately text-only, and every icon failure must preserve a usable
+  text entry.
   See AGENTS.md §3 and §5.
 - Keep folder keys bounded and reversible. The first slot inside a folder is
   always the Back key and must never be stored or edited, nesting stays within
