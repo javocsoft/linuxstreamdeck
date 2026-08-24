@@ -4007,8 +4007,9 @@ configured keys through the normal key renderer, deterministic states through
 all nine real game engines and render dispatcher, including Neon Jackpot's
 original transparent symbol sprites, screen savers through their
 full-deck renderer, and the Stream Deck + strip through its LCD renderer. The
-main-window panel embeds the canonical hand-taken `docs/screenshot.png` instead
-of synthesizing a window. Regenerate the gallery only with an isolated config:
+main-window panel embeds the canonical real GTK window capture in
+`docs/screenshot.png` instead of synthesizing a window. Regenerate the gallery
+only with an isolated config:
 
 ```bash
 LSD_CONFIG_DIR="$(mktemp -d)" .venv/bin/python marketing/generate.py

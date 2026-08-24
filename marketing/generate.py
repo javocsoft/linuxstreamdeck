@@ -504,9 +504,9 @@ def device_layouts_capture() -> None:
     from linuxstreamdeck.device.touchscreen import touchscreen_image
 
     image, draw = _base(
-        "Adaptive hardware layouts",
-        "From Mini to XL and Stream Deck +",
-        "The connected device supplies its geometry; the application does not assume a fixed grid.",
+        "Multi-device and adaptive layouts",
+        "Every Stream Deck, active at once",
+        "Connect several devices; each keeps an independent workspace shaped to its real geometry.",
     )
 
     layouts = (
@@ -570,7 +570,7 @@ def device_layouts_capture() -> None:
     image.paste(strip, (985, 660))
     draw.text((985, 740), "Configured dial labels and icons use the real LCD renderer.", font=_font(14), fill=MUTED)
 
-    _footer(draw, "MK.2 tested on physical hardware; other layouts are verified in simulation")
+    _footer(draw, "MK.2 tested on physical hardware; other layouts and mixed-device operation are simulated")
     image.save(OUT / "06-adaptive-device-layouts.png", optimize=True)
 
 

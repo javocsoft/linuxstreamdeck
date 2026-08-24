@@ -10,7 +10,7 @@
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-informational)
 ![UI: GTK4 / Libadwaita](https://img.shields.io/badge/UI-GTK4%20%2F%20Libadwaita-4A90D9)
 
-<img src="docs/screenshot.png" alt="LinuxStreamDeck Streaming profile with a 15-key virtual deck and the Record action editor" width="840">
+<img src="docs/screenshot.png" alt="LinuxStreamDeck showing the Stream Deck MK.2 device selector, a Streaming profile with a 15-key virtual deck, and the Record action editor" width="840">
 
 [Explore the reproducible marketing gallery](marketing/README.md) ·
 [Download the press kit](landing/assets/downloads/linuxstreamdeck-press-kit.zip)

@@ -10,7 +10,8 @@ application and its real rendering paths. They do not use generated user
 interfaces, borrowed hardware mockups or features that LinuxStreamDeck does not
 provide.
 
-- `01-main-window.png` uses the current canonical application screenshot.
+- `01-main-window.png` uses the current canonical application screenshot,
+  including the device selector and two simultaneously active workspaces.
 - `02-obs-and-live-feedback.png` shows supported OBS actions and representative
   live feedback produced by the configured-key renderer.
 - `03-integrations-and-audio.png` shows real Twitch, Home Assistant, Key Light,
@@ -23,9 +24,10 @@ provide.
   purchases or cash-out.
 - `05-animated-screensavers.png` renders eight of the eleven installed animated
   screen savers through the full-deck screen-saver renderer.
-- `06-adaptive-device-layouts.png` uses configured-key rendering for the Mini,
-  Neo, MK.2, XL and Stream Deck + geometries, plus the real Stream Deck + LCD
-  strip renderer. The MK.2 is tested on physical hardware; the other layouts
+- `06-adaptive-device-layouts.png` presents multi-device operation and uses
+  configured-key rendering for the Mini, Neo, MK.2, XL and Stream Deck +
+  geometries, plus the real Stream Deck + LCD strip renderer. The MK.2 is
+  tested on physical hardware; the other layouts and mixed-device operation
   are verified in simulation.
 
 The dynamic numbers are representative values that the application can display,

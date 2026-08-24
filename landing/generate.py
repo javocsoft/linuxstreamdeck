@@ -346,21 +346,29 @@ def _logo(size: int):
 def narrow_screenshot() -> None:
     """The deck half of the application window, for a phone.
 
-    The full 980x560 window scaled into a 358 px column draws its keys at
+    The full 1024x560 window scaled into a 358 px column draws its keys at
     about 30 px, where it reads as a grey smudge rather than as software. The
-    key grid ends at x=578 (measured off the image itself), and cropping to it
+    key grid ends at x=584 (measured off the image itself), and cropping to it
     puts the keys back at roughly 60 px, which is legible. The editor panel is
     what gets dropped: it is a column of labelled fields, the least
-    recognisable part of the window at any size.
+    recognisable part of the window at any size. The centred window title
+    crosses that boundary, so its severed fragment is cleared from the mobile
+    crop; the complete title remains visible in the full desktop image and in
+    the page heading directly above this picture.
     """
-    from PIL import Image
+    from PIL import Image, ImageDraw
 
     # The README screenshot is the canonical application-window image. Copy it
     # on every generation so a refreshed repository screenshot cannot leave the
     # landing page showing the previous UI indefinitely.
     shutil.copyfile(ROOT / "docs" / "screenshot.png", IMG / "app-window.png")
     window = Image.open(IMG / "app-window.png")
-    window.crop((0, 0, 578, window.height)).save(IMG / "app-window-narrow.png")
+    narrow = window.crop((0, 0, 584, window.height))
+    ImageDraw.Draw(narrow).rectangle(
+        (500, 0, narrow.width, 45),
+        fill=window.getpixel((500, 20)),
+    )
+    narrow.save(IMG / "app-window-narrow.png")
 
 
 def favicons() -> list[str]:

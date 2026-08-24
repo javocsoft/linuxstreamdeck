@@ -75,7 +75,7 @@ frame renderer. They are never screenshots of a running window. The application
 is single-instance, so launching it to photograph it leaves a stale, cached view
 (AGENTS.md section 5.5).
 `app-window.png` is the one exception: every generation copies the repository's
-hand-taken `docs/screenshot.png`.
+canonical real GTK window capture, `docs/screenshot.png`.
 
 The favicons are rasterized from `logo.svg` through GdkPixbuf, which comes with
 PyGObject and is therefore already a dependency; no standalone rasterizer

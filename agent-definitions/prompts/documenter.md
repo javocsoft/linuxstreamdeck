@@ -104,8 +104,8 @@ Never trust a documentation claim without checking its source. Verify at least:
 - **Marketing gallery and press kit:** `marketing/generate.py`,
   `marketing/generate_press_kit.py`, both marketing READMEs, all six gallery
   PNGs, `marketing/press-kit/` and the landing download. Verify the isolated
-  gallery command, use of real application render paths and the canonical
-  hand-taken main-window screenshot. The package SVG is the only press-kit icon
+  gallery command, use of real application render paths and the canonical real
+  GTK main-window capture. The package SVG is the only press-kit icon
   source; its vector copy must be byte-identical, raster variants derive from
   it, screenshots are unchanged gallery copies, checksums cover every included
   file except `SHA256SUMS` itself, and the ZIP is byte-reproducible. Preserve
