@@ -102,23 +102,23 @@ def coin_payout(count: int, *, seed: int, pace: float) -> list[float]:
     return [max(-1.0, min(1.0, sample)) for sample in output]
 
 
-def slot_motor(seconds: float, *, seed: int = 601) -> list[float]:
-    """A sustained motor and slowing mechanical ratchet for the reel bed."""
+def slot_reel_tick(seconds: float = 0.045, *, seed: int = 601) -> list[float]:
+    """One restrained, dry mechanism click as a symbol crosses the payline."""
     rng = random.Random(seed)
     count = max(1, round(float(seconds) * RATE))
     samples: list[float] = []
-    ratchet_phase = 0.0
-    motor_phase = 0.0
     for index in range(count):
-        progress = index / count
-        fade = min(1.0, progress / 0.035, (1.0 - progress) / 0.08)
-        motor_frequency = 142.0 - progress * 24.0
-        motor_phase += math.tau * motor_frequency / RATE
-        ratchet_frequency = 25.0 - progress * 8.0
-        ratchet_phase = (ratchet_phase + ratchet_frequency / RATE) % 1.0
-        ratchet = math.exp(-ratchet_phase * 30.0) * rng.uniform(-1.0, 1.0)
-        hum = math.sin(motor_phase) * 0.08 + math.sin(motor_phase * 2.03) * 0.035
-        samples.append(max(-1.0, min(1.0, (hum + ratchet * 0.12) * fade)))
+        t = index / RATE
+        attack = min(1.0, t / 0.00045)
+        envelope = attack * math.exp(-128.0 * t)
+        white = rng.uniform(-1.0, 1.0)
+        knock = (
+            math.sin(math.tau * 360.0 * t)
+            + 0.28 * math.sin(math.tau * 610.0 * t)
+        )
+        impact = white * math.exp(-260.0 * t)
+        sample = envelope * knock * 0.052 + impact * 0.048
+        samples.append(max(-1.0, min(1.0, sample)))
     return samples
 
 
@@ -261,11 +261,7 @@ def main() -> None:
             tone(0.09, (988.0, 1480.0), volume=0.22, fall=1.7),
             gap=0.035,
         ),
-        "slot-spin.wav": join(
-            glide(0.14, 170.0, 510.0, 0.17),
-            slot_motor(2.15),
-            gap=0.0,
-        ),
+        "slot-reel-tick.wav": slot_reel_tick(),
         "slot-brake.wav": glide(0.09, 620.0, 210.0, 0.18),
         "slot-stop-1.wav": join(
             tone(0.045, (105.0, 158.0), volume=0.34, noise=0.12, fall=1.8, seed=92),
@@ -459,8 +455,8 @@ def main() -> None:
             "reel-stop-1.wav": "slot-stop-1.wav",
             "reel-stop-2.wav": "slot-stop-2.wav",
             "reel-stop-3.wav": "slot-stop-3.wav",
+            "reel-tick.wav": "slot-reel-tick.wav",
             "select.wav": "select.wav",
-            "spin.wav": "slot-spin.wav",
             "star-win.wav": "slot-star-win.wav",
             "start.wav": "slot-start.wav",
             "wild-win.wav": "slot-wild-win.wav",

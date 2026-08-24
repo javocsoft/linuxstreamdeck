@@ -1076,7 +1076,9 @@ directly on the keys:
   WILDs and free-spin bolts have distinct full-deck celebrations, while a
   jackpot becomes a four-act sequence of blackout, giant 777, a deck-wide
   JACKPOT reveal and a coin-filled payout. All cabinet sounds are original,
-  generated assets bundled with the game.
+  generated assets bundled with the game. There is no fixed-length motor sound:
+  each reel emits one quiet, dry mechanical click whenever a symbol crosses the
+  payline, then its distinct landing sound when it finally stops.
 
 On Stream Deck +, score, moves, pairs, time, clues, progress and other live game
 state use the LCD strip where appropriate, leaving the keys to each game's board

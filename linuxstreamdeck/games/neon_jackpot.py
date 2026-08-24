@@ -267,7 +267,7 @@ class NeonJackpotEngine:
         self._spin_started = float(now)
         self._wager_started = float(now)
         self._wager_amount = 0
-        self._spin_sound_announced = True
+        self._last_tick_steps = [0, 0, 0]
         self._reel_stopped_at = [-1e9, -1e9, -1e9]
         self._anticipation_active = False
         self._anticipation_announced = False
@@ -348,9 +348,14 @@ class NeonJackpotEngine:
         now = float(now)
         events: list[EngineEvent] = []
         if self.phase == PHASE_SPINNING:
-            if not self._spin_sound_announced and now >= self._spin_started:
-                self._spin_sound_announced = True
-                events.append(EngineEvent(cue="spin"))
+            if now >= self._spin_started:
+                for reel, stop_at in enumerate(self._stop_times):
+                    if self._stopped[reel] or now >= stop_at:
+                        continue
+                    step = math.floor(self._travel_at(reel, now) + 1e-9)
+                    if step > self._last_tick_steps[reel]:
+                        self._last_tick_steps[reel] = step
+                        events.append(EngineEvent(cue=f"reel_tick_{reel + 1}"))
             for reel, stop_at in enumerate(self._stop_times):
                 if self._stopped[reel] or now < stop_at:
                     continue
@@ -499,7 +504,7 @@ class NeonJackpotEngine:
         self._paytable_page = -1
         self._payout_cue = ""
         self._wager_amount = 0
-        self._spin_sound_announced = True
+        self._last_tick_steps = [0, 0, 0]
         self._reel_stopped_at = [-1e9, -1e9, -1e9]
         self._anticipation_active = False
         self._anticipation_announced = False
@@ -549,9 +554,9 @@ class NeonJackpotEngine:
         self._wager_started = float(now)
         self._wager_amount = wager
         self._spin_started = float(now) + (WAGER_SECONDS if wager else 0.0)
-        self._spin_sound_announced = not bool(wager)
         self._stopped = [reel in self._spin_holds for reel in range(3)]
         self._stop_announced = list(self._stopped)
+        self._last_tick_steps = [0, 0, 0]
         self._reel_stopped_at = [-1e9, -1e9, -1e9]
         self._anticipation_active = False
         self._anticipation_announced = False
@@ -583,7 +588,7 @@ class NeonJackpotEngine:
             self._reel_speeds[reel] = total_steps / duration
             self._stop_times[reel] = self._spin_started + duration
             previous_duration = duration
-        return (EngineEvent(cue="bet" if wager else "spin"),)
+        return (EngineEvent(cue="bet"),) if wager else ()
 
     def _brake(self, reel: int | None, now: float) -> tuple[EngineEvent, ...]:
         if reel is None or self._stopped[reel] or float(now) < self._spin_started:

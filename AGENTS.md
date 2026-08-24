@@ -1659,7 +1659,10 @@ nine directory patterns in
 `pyproject.toml` package data
 whenever the mapping changes.
 Playback uses a bounded two-worker queue and a per-session generation so rapid
-hits never leave delayed sounds playing after exit.
+hits never leave delayed sounds playing after exit. Neon Jackpot deliberately
+has no continuous or fixed-duration spin bed: each integer reel-travel crossing
+emits its short `reel_tick_1`/`2`/`3` cue, all backed by the same quiet
+`reel-tick.wav`, while the final position emits only its distinct stop cue.
 
 The exact new-game WAV sets are load-bearing: Minesweeper owns
 `explosion.wav`, `finish.wav`, `flag.wav`, `go.wav`, `record.wav`,
@@ -1676,7 +1679,7 @@ lockstep.
 Neon Jackpot owns exactly `anticipation.wav`, `bell-win.wav`, `bet.wav`,
 `bonus.wav`, `brake.wav`, `diamond-win.wav`, `game-over.wav`, `hold.wav`,
 `jackpot.wav`, `lose.wav`, `nudge.wav`, `reel-stop-1.wav`, `reel-stop-2.wav`,
-`reel-stop-3.wav`, `select.wav`, `spin.wav`, `star-win.wav`, `start.wav`,
+`reel-stop-3.wav`, `reel-tick.wav`, `select.wav`, `star-win.wav`, `start.wav`,
 `wild-win.wav` and `win.wav` below `assets/games/neon_jackpot/`.
 Its generated sprites, exact deterministic WAV set, license, cue map and package
 data patterns must remain isolated and move together.

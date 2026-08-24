@@ -166,7 +166,7 @@ class NeonJackpotEngineTests(unittest.TestCase):
         engine.dial(1, "press", 1, engine._spin_started + 0.15)
         self.assertLess(engine._stop_times[0], before)
 
-    def test_paid_spin_animates_the_wager_before_starting_the_motor(self) -> None:
+    def test_paid_spin_animates_the_wager_before_the_reels_move(self) -> None:
         engine = self._engine()
 
         events = engine.press(engine.slots.spin_key, 1.0)
@@ -177,8 +177,25 @@ class NeonJackpotEngineTests(unittest.TestCase):
         self.assertAlmostEqual(middle.wager_progress, 0.5)
         self.assertEqual(middle.wager_amount, engine.bet)
         self.assertEqual(engine.snapshot(engine._spin_started + 0.01).wager_progress, -1.0)
-        motor = engine.tick(engine._spin_started + 0.01)
-        self.assertIn("spin", {event.cue for event in motor})
+        self.assertEqual(engine.tick(engine._spin_started + 0.01), ())
+
+    def test_each_reel_clicks_when_a_symbol_crosses_the_centre(self) -> None:
+        engine = self._engine(("star", "bell", "diamond"))
+        engine.press(engine.slots.spin_key, 1.0)
+        counts = [0, 0, 0]
+        now = engine._spin_started
+        while not all(engine._stopped):
+            now += 0.05
+            for event in engine.tick(now):
+                if event.cue.startswith("reel_tick_"):
+                    counts[int(event.cue[-1]) - 1] += 1
+
+        self.assertEqual(counts, [steps - 1 for steps in engine._total_steps])
+        stopped_counts = tuple(counts)
+        for event in engine.tick(now + 1.0):
+            if event.cue.startswith("reel_tick_"):
+                counts[int(event.cue[-1]) - 1] += 1
+        self.assertEqual(tuple(counts), stopped_counts)
 
     def test_matching_first_reels_trigger_fair_decelerating_anticipation(self) -> None:
         engine = self._engine(("lemon", "lemon", "star"))
@@ -291,7 +308,7 @@ class NeonJackpotRenderTests(unittest.TestCase):
         durations = {}
         for name in (
             "bet",
-            "spin",
+            "reel-tick",
             "anticipation",
             "reel-stop-1",
             "reel-stop-2",
@@ -304,7 +321,8 @@ class NeonJackpotRenderTests(unittest.TestCase):
             with wave.open(str(ASSET_DIR / f"{name}.wav"), "rb") as sound:
                 durations[name] = sound.getnframes() / sound.getframerate()
 
-        self.assertGreater(durations["spin"], 2.0)
+        self.assertGreater(durations["reel-tick"], 0.02)
+        self.assertLess(durations["reel-tick"], 0.08)
         self.assertGreater(durations["anticipation"], 1.5)
         self.assertGreater(durations["reel-stop-3"], durations["reel-stop-1"])
 
