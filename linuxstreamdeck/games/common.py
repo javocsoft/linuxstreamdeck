@@ -106,3 +106,4 @@ class EngineEvent:
     # before anybody sees the updated credit key.
     sparks_delta: int = 0
     jackpot_value: int | None = None
+    jackpot_progress: int | None = None

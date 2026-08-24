@@ -73,8 +73,9 @@ maintenance contract.
   per-game asset/cue/package mappings, bounded audio, screen-saver reason
   composition and configured-page restoration, including Neon Relay route,
   progression, recovery, upgrade and Plus dial/strip invariants, plus Neon
-  Jackpot's eight-key minimum, predetermined reel outcomes, arcade-only economy,
-  hold/nudge/bonus/paytable rules and adaptive Plus controls,
+  Jackpot's eight-key minimum, predetermined reel outcomes, exact fractional
+  progressive contribution, 40-Spark floor, paid-unheld-loss-only mutually
+  exclusive hold/nudge recovery, bonus/paytable rules and adaptive Plus controls,
   opt-in automatic Twitch categories with stable installed Steam AppID
   detection, OBS-streaming gating, exact/user-confirmed mappings, manual
   override precedence and ordered worker shutdown,

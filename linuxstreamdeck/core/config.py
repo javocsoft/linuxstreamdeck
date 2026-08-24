@@ -828,7 +828,10 @@ class ArcadeSettings:
     """
 
     balance: int = 250
-    jackpot: int = 100
+    jackpot: int = 40
+    # Fifths of one Spark contributed by paid Jackpot spins. Keeping the
+    # remainder makes a 20% contribution exact for one- and two-Spark bets.
+    jackpot_progress: int = 0
     unlocked_games: list[str] = field(
         default_factory=lambda: [
             "circuit_breaker",
@@ -1150,8 +1153,12 @@ class Config:
                     min(MAX_GAME_SCORE, int(raw_arcade.get("balance", 250))),
                 ),
                 jackpot=max(
-                    100,
-                    min(MAX_GAME_SCORE, int(raw_arcade.get("jackpot", 100))),
+                    40,
+                    min(MAX_GAME_SCORE, int(raw_arcade.get("jackpot", 40))),
+                ),
+                jackpot_progress=max(
+                    0,
+                    min(4, int(raw_arcade.get("jackpot_progress", 0))),
                 ),
                 unlocked_games=arcade_ids(
                     "unlocked_games",

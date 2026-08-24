@@ -84,7 +84,10 @@ Never trust a documentation claim without checking its source. Verify at least:
   controls and Neon Relay's guaranteed boundary route, speed/shield/upgrade
   progression and Plus dial/strip controls, plus Neon Jackpot's eight-key
   minimum, adaptive 4x2/5x3/8x4 reels, fixed-before-animation outcomes,
-  brake/hold/nudge/paytable/free-spin rules, fictional-credit-only economy,
+  brake/paid-unheld-loss-only hold/nudge/paytable/free-spin rules,
+  fictional-credit-only economy, 40-Spark progressive floor/reset, exact 20%
+  wager contribution with its persisted fifth-Spark remainder and
+  balance-simulation results,
   original sprites and Plus controls), per-geometry/difficulty record
   persistence, sound cancellation and screen-saver coexistence.
 - **Stream Deck display:** `linuxstreamdeck/device/screensaver.py`,

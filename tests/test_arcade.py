@@ -24,6 +24,8 @@ from linuxstreamdeck.games.arcade_audio import (
     ArcadeSoundPlayer,
 )
 from linuxstreamdeck.games.economy import (
+    JACKPOT_CONTRIBUTION_DENOMINATOR,
+    JACKPOT_SEED,
     REFILL_SECONDS,
     ArcadeEconomy,
 )
@@ -79,7 +81,11 @@ class ArcadeConfigTests(unittest.TestCase):
         migrated = Config.from_dict(old_raw)
 
         self.assertEqual(new.games.arcade.balance, 250)
+        self.assertEqual(new.games.arcade.jackpot, JACKPOT_SEED)
+        self.assertEqual(new.games.arcade.jackpot_progress, 0)
         self.assertEqual(migrated.games.arcade.balance, 250)
+        self.assertEqual(migrated.games.arcade.jackpot, JACKPOT_SEED)
+        self.assertEqual(migrated.games.arcade.jackpot_progress, 0)
         self.assertEqual(
             set(migrated.games.arcade.unlocked_games),
             {"circuit_breaker", "mole_smash", "neon_jackpot"},
@@ -90,6 +96,7 @@ class ArcadeConfigTests(unittest.TestCase):
         raw["games"]["arcade"] = {
             "balance": 432,
             "jackpot": 777,
+            "jackpot_progress": 4,
             "unlocked_games": ["neon_relay", "neon_relay"],
             "completed_challenges": ["config.first_key"],
             "next_refill_at": 12345.5,
@@ -101,6 +108,7 @@ class ArcadeConfigTests(unittest.TestCase):
 
         self.assertEqual(arcade.balance, 432)
         self.assertEqual(arcade.jackpot, 777)
+        self.assertEqual(arcade.jackpot_progress, 4)
         self.assertEqual(arcade.unlocked_games, ["neon_relay"])
         self.assertEqual(arcade.completed_challenges, ["config.first_key"])
         self.assertEqual(arcade.next_refill_at, 12345.5)
@@ -111,6 +119,7 @@ class ArcadeConfigTests(unittest.TestCase):
         source = Config()
         source.games.arcade.balance = 321
         source.games.arcade.jackpot = 654
+        source.games.arcade.jackpot_progress = 3
         source.games.arcade.unlocked_games.append("neon_relay")
         source.games.arcade.completed_challenges.append("config.folder")
         with tempfile.TemporaryDirectory() as directory:
@@ -122,6 +131,7 @@ class ArcadeConfigTests(unittest.TestCase):
 
         self.assertEqual(destination.games.arcade.balance, 321)
         self.assertEqual(destination.games.arcade.jackpot, 654)
+        self.assertEqual(destination.games.arcade.jackpot_progress, 3)
         self.assertIn("neon_relay", destination.games.arcade.unlocked_games)
         self.assertIn(
             "config.folder", destination.games.arcade.completed_challenges
@@ -174,6 +184,18 @@ class ArcadeEconomyTests(unittest.TestCase):
             self.economy.award_challenge("one", 15, "One", announce=False)
         )
         self.assertEqual(self.economy.balance, 265)
+
+    def test_fractional_jackpot_contribution_survives_every_commit(self) -> None:
+        for progress in range(1, JACKPOT_CONTRIBUTION_DENOMINATOR):
+            self.economy.apply_jackpot(-1, JACKPOT_SEED, progress)
+            self.assertEqual(self.economy.jackpot, JACKPOT_SEED)
+            self.assertEqual(self.economy.jackpot_progress, progress)
+
+        self.economy.apply_jackpot(-1, JACKPOT_SEED + 1, 0)
+
+        self.assertEqual(self.economy.jackpot, JACKPOT_SEED + 1)
+        self.assertEqual(self.economy.jackpot_progress, 0)
+        self.assertEqual(self.economy.balance, 245)
 
 
 class ChallengeServiceTests(unittest.TestCase):
@@ -314,7 +336,8 @@ class GameManagerEconomyTests(unittest.TestCase):
 
             manager.press_virtual(manager._engine.slots.spin_key)
             self.assertEqual(settings.arcade.balance, 49)
-            self.assertEqual(settings.arcade.jackpot, 223)
+            self.assertEqual(settings.arcade.jackpot, 222)
+            self.assertEqual(settings.arcade.jackpot_progress, 1)
         finally:
             manager.shutdown()
 

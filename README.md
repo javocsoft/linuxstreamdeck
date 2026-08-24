@@ -1097,21 +1097,35 @@ word “Completed” alone.
 - **Neon Jackpot:** play a three-reel arcade slot machine using the same Deck
   Sparks as the whole Arcade: there is no real-money betting, payment or
   cash-out. Its growing jackpot and wallet persist between sessions, backups and
-  exported configurations. Cycle the
+  exported configurations. A new jackpot starts at 40 Sparks and returns to 40
+  after it is won; upgrading preserves any existing saved pot above that floor.
+  Exactly 20% of every paid wager feeds the pot. Fractional fifths of a Spark are
+  carried into later spins and persisted too, so a one-Spark bet never rounds up
+  into an extra Spark on every spin. Cycle the
   bet, then press Spin; the Info key cycles through the complete paytable.
   Three matching symbols pay according to their symbol;
   WILD substitutes for another symbol, three sevens win the growing jackpot,
   and three bolts award three free spins with a 2x multiplier. Press a reel
   while it spins to brake it early without changing the outcome that was fixed
-  when Spin was pressed. Between spins, press up to two reels to HOLD them for
-  exactly the next spin. A losing spin can grant one NUDGE: press the reel to
-  advance it once and settle the result again. Easy, Normal and Hard change the
-  spin timing and nudge chance; payouts stay equal so Hard cannot become an
-  economy exploit merely because its reels are faster. The highest bankroll is
-  recorded per deck geometry and difficulty. Its compact cabinet
+  when Spin was pressed. Recovery help is occasional rather than permanent:
+  only an ordinary paid loss from a spin that used no HOLD can grant one NUDGE,
+  or offer HOLD when no nudge was granted. NUDGE advances one reel once and
+  settles the result again; HOLD can keep up to two reels for exactly the next
+  spin. Neither aid is offered after a win, free spin or held spin, and the two
+  are never offered together. Easy, Normal and Hard use 12%/10%/8% nudge
+  chances and 5%/4%/3% hold chances respectively, as well as different spin
+  timing; payouts stay equal so Hard cannot become an economy exploit merely
+  because its reels are faster. The highest bankroll is recorded per deck
+  geometry and difficulty. Its compact cabinet
   uses the Neo or Stream Deck + 4x2 grid, while the Original/MK.2 and XL show
   three symbols per reel. A six-key Mini is not supported and the app explains
   the eight-key minimum instead of starting the game.
+
+  The balance was checked with a deterministic optimal-play simulation over one
+  million paid spins per difficulty. It measured a total return to player of
+  about 86.81% on Easy, 84.38% on Normal and 82.06% on Hard, including recovery
+  offers and the progressive jackpot. Those are balancing measurements, not a
+  promise about any individual session.
 
   Every paid spin now sends an animated coin from Bet to the growing jackpot
   before the reels start. If the first two reels leave a real chance of a match,

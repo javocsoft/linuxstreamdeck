@@ -155,7 +155,8 @@ offscreen:
   visually traceable from one deck edge to another and all keys stay usable as
   circuit tiles on compact layouts.
 - Neon Jackpot: lobby, three reels at rest and moving, staggered/premature brake
-  stops, up to two held reels, nudge, paytable pages, ordinary win, bolt bonus,
+  stops, the paid-unheld-loss-only HOLD offer and up to two held reels, its
+  mutually exclusive nudge alternative, paytable pages, ordinary win, bolt bonus,
   seven jackpot and results. Verify the original transparent sprites remain
   legible, the payline is unambiguous, the 4x2 compact cabinet and 5x3/8x4
   three-symbol reel windows keep distinct controls, and braking never changes

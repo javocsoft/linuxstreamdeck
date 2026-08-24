@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageEnhance
 from ..core.icons import RENDER_LOCK
 from ..device import renderer
 from .common import PHASE_LOBBY, PHASE_RESULTS
+from .economy import JACKPOT_CONTRIBUTION_DENOMINATOR
 from .neon_jackpot import (
     PHASE_CELEBRATE,
     PHASE_READY,
@@ -93,6 +94,17 @@ def _decorate_reel_key(
         if payline:
             font = game_font(max(8, height // 9))
             draw.text((4, 3), "HOLD", font=font, fill=CYAN)
+    elif snapshot.holds_available and snapshot.phase == PHASE_READY and payline:
+        # A quiet cue makes the occasional recovery hold discoverable without
+        # turning every idle reel into a permanently flashing control.
+        draw.rounded_rectangle(
+            (4, 4, width - 5, height - 5),
+            radius=max(5, min(image.size) // 10),
+            outline="#397e7d",
+            width=max(1, min(image.size) // 32),
+        )
+        font = game_font(max(8, height // 9))
+        draw.text((4, 3), "HOLD?", font=font, fill="#68b7b4")
     elif snapshot.nudges and snapshot.phase == PHASE_READY and payline:
         font = game_font(max(8, height // 9))
         draw.text((4, 3), "NUDGE", font=font, fill=GOLD)
@@ -313,11 +325,13 @@ def _wager_deck_effect(
         outline=(255, 251, 190, 255),
         width=max(1, radius // 3),
     )
+    token = str(snapshot.wager_amount)
+    token_font = game_font(max(8, radius))
+    left, top, right, bottom = draw.textbbox((0, 0), token, font=token_font)
     draw.text(
-        (x, y),
-        str(snapshot.wager_amount),
-        font=game_font(max(8, radius)),
-        anchor="mm",
+        (x - (right - left) / 2 - left, y - (bottom - top) / 2 - top),
+        token,
+        font=token_font,
         fill=(72, 37, 0, 255),
     )
     composite = Image.alpha_composite(canvas.convert("RGBA"), overlay).convert("RGB")
@@ -639,8 +653,15 @@ def _control_key(snapshot: NeonJackpotSnapshot, index: int, size) -> Image.Image
         paying = snapshot.phase == PHASE_CELEBRATE and bool(snapshot.last_win)
         flashing = snapshot.credit_pulse >= 0.28
         wager_lands = shared and snapshot.wager_progress >= 0.72
-        badge = f"+{snapshot.last_win}" if paying else (
-            f"J{snapshot.jackpot}" if shared else ""
+        contribution = snapshot.wager_amount / JACKPOT_CONTRIBUTION_DENOMINATOR
+        badge = (
+            f"+{snapshot.last_win}"
+            if paying
+            else f"+{contribution:g}"
+            if wager_lands
+            else f"J{snapshot.jackpot}"
+            if shared
+            else ""
         )
         return renderer.compose(
             size=size,
@@ -661,7 +682,11 @@ def _control_key(snapshot: NeonJackpotSnapshot, index: int, size) -> Image.Image
         won = snapshot.phase == PHASE_CELEBRATE and snapshot.jackpot_win
         flash = won and math.sin(snapshot.effect_progress * math.tau * 4.0) >= 0.0
         wager_lands = snapshot.wager_progress >= 0.72
-        increment = max(1, snapshot.wager_amount // 2) if wager_lands else 0
+        increment = (
+            snapshot.wager_amount / JACKPOT_CONTRIBUTION_DENOMINATOR
+            if wager_lands
+            else 0.0
+        )
         return renderer.compose(
             size=size,
             bg=(
@@ -673,7 +698,13 @@ def _control_key(snapshot: NeonJackpotSnapshot, index: int, size) -> Image.Image
             ),
             icon_path="mdi:crown",
             label="JACKPOT!" if won else f"Jack {snapshot.jackpot}",
-            badge=f"+{snapshot.last_win}" if won else f"+{increment}" if increment else "",
+            badge=(
+                f"+{snapshot.last_win}"
+                if won
+                else f"+{increment:g}"
+                if increment
+                else ""
+            ),
             icon_color=(
                 "#251500" if flash or wager_lands else "#fff3a8" if won else GOLD
             ),
@@ -786,8 +817,14 @@ def neon_jackpot_hud(
         for reel, symbol in enumerate(snapshot.reel_symbols):
             left = panel_left + reel * (panel_width + 8)
             anticipation_focus = snapshot.anticipation and reel == 2
+            held = reel in snapshot.held_reels
+            hold_offer = snapshot.holds_available and snapshot.phase == PHASE_READY
             panel_outline = (
-                "#fff3a8"
+                CYAN
+                if held
+                else "#68b7b4"
+                if hold_offer
+                else "#fff3a8"
                 if anticipation_focus
                 else "#50645e"
                 if snapshot.anticipation
@@ -800,7 +837,7 @@ def neon_jackpot_hud(
                 radius=8,
                 fill=PANEL,
                 outline=panel_outline,
-                width=4 if anticipation_focus else 2,
+                width=4 if held or anticipation_focus else 3 if hold_offer else 2,
             )
             sprite = _sprite(symbol, panel_width, height - 18)
             image.paste(
@@ -808,6 +845,14 @@ def neon_jackpot_hud(
                 (left + (panel_width - sprite.width) // 2, (height - sprite.height) // 2),
                 sprite,
             )
+            if held or hold_offer:
+                hold_label = "HOLD" if held else "HOLD?"
+                draw.text(
+                    (left + 4, height - 24),
+                    hold_label,
+                    font=small,
+                    fill=CYAN if held else "#68b7b4",
+                )
 
         stats_left = panel_left + 3 * (panel_width + 8) + 18
         bank_colour = "#fff3a8" if snapshot.credit_pulse >= 0.28 else INK
@@ -819,17 +864,50 @@ def neon_jackpot_hud(
         )
         draw.text((stats_left, 40), f"BET {snapshot.bet}", font=small, fill=GOLD)
         draw.text((stats_left + 100, 40), f"JACK {snapshot.jackpot}", font=small, fill=GOLD)
-        result = "ONE MORE..." if snapshot.anticipation else snapshot.result_label or "PRESS SPIN"
-        result_colour = GOLD if snapshot.last_win else CYAN if snapshot.nudges else "#9db5ad"
-        draw.text((stats_left, height - 25), result, font=small, fill=result_colour)
-        if not snapshot.last_win and not snapshot.nudges:
-            paytable = snapshot.paytable_hint
-            draw.text(
-                (width - draw.textlength(paytable, font=small) - 16, height - 25),
-                paytable,
-                font=small,
-                fill="#78958b",
+        if snapshot.wager_progress >= 0.0:
+            contribution = (
+                snapshot.wager_amount / JACKPOT_CONTRIBUTION_DENOMINATOR
             )
+            wager = (
+                f"BET -{snapshot.wager_amount}  →  JACK {snapshot.jackpot} "
+                f"(+{contribution:g})"
+            )
+            draw.text(
+                (stats_left, height - 25),
+                wager,
+                font=small,
+                fill=GOLD,
+            )
+        else:
+            result = (
+                "ONE MORE..."
+                if snapshot.anticipation
+                else snapshot.result_label or "PRESS SPIN"
+            )
+            result_colour = (
+                GOLD
+                if snapshot.last_win
+                else CYAN
+                if snapshot.nudges
+                else "#9db5ad"
+            )
+            draw.text(
+                (stats_left, height - 25),
+                result,
+                font=small,
+                fill=result_colour,
+            )
+            if not snapshot.last_win and not snapshot.nudges:
+                paytable = snapshot.paytable_hint
+                draw.text(
+                    (
+                        width - draw.textlength(paytable, font=small) - 16,
+                        height - 25,
+                    ),
+                    paytable,
+                    font=small,
+                    fill="#78958b",
+                )
         if snapshot.free_spins:
             free = f"FREE {snapshot.free_spins}  x{snapshot.multiplier}"
             draw.text(
@@ -837,14 +915,6 @@ def neon_jackpot_hud(
                 free,
                 font=value,
                 fill=CYAN,
-            )
-        if snapshot.wager_progress >= 0.0:
-            wager = f"BET -{snapshot.wager_amount}  →  JACK {snapshot.jackpot}"
-            draw.text(
-                (stats_left, height - 25),
-                wager,
-                font=small,
-                fill=GOLD,
             )
         if snapshot.phase == PHASE_CELEBRATE and snapshot.celebration == "bonus":
             pulse = (math.sin(snapshot.effect_progress * math.tau * 5.0) + 1.0) / 2.0

@@ -202,8 +202,12 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    upgrades.
    Neon Jackpot must reject decks below eight display keys and preserve its
    adaptive reel/control layouts, fixed-before-animation outcomes, optional
-   braking, maximum-two one-spin holds, one-shot nudge, declared paytable,
-   fictional credits/bets/jackpot, bolt free spins/multiplier and Plus controls;
+   braking, both recovery paths restricted to an ordinary paid unheld loss,
+   one one-shot nudge or a maximum-two one-spin HOLD offer only when no nudge
+   was granted, no post-win/free/held-spin, chained or simultaneous assists,
+   declared paytable, 40-Spark jackpot floor/reset, exact 20% paid-wager
+   contribution with persisted fifth-Spark remainder, fictional
+   credits/bets/jackpot, bolt free spins/multiplier and Plus controls;
    it must never gain real-money, payment or cash-out behaviour. Game rendering
    must share
    `RENDER_LOCK`/BASIC layout, and per-game records must remain separated by

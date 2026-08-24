@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import random
 import unittest
 import wave
@@ -8,13 +9,19 @@ from PIL import Image, ImageChops
 
 from linuxstreamdeck.core.config import GameSettings
 from linuxstreamdeck.core.events import EventBus
-from linuxstreamdeck.games.common import game_layout
+from linuxstreamdeck.games.common import PHASE_RESULTS, game_layout
+from linuxstreamdeck.games.economy import (
+    JACKPOT_CONTRIBUTION_DENOMINATOR,
+    JACKPOT_SEED,
+)
 from linuxstreamdeck.games.manager import GameManager
 from linuxstreamdeck.games.neon_jackpot import (
+    DIFFICULTIES,
     PAYOUT_VISUALS,
     PHASE_CELEBRATE,
     PHASE_READY,
     PHASE_SPINNING,
+    REEL_STRIP,
     WAGER_SECONDS,
     NeonJackpotEngine,
     slot_layout,
@@ -24,15 +31,16 @@ from linuxstreamdeck.games.render import frame_write_order, render_keys, touchsc
 
 
 class _OutcomeRandom:
-    def __init__(self, outcomes, *, nudge=1.0):
+    def __init__(self, outcomes, *, nudge=1.0, rolls=()):
         self.outcomes = iter(outcomes)
         self.nudge = nudge
+        self.rolls = iter(rolls)
 
     def choice(self, _values):
         return next(self.outcomes)
 
     def random(self):
-        return self.nudge
+        return next(self.rolls, self.nudge)
 
 
 class NeonJackpotEngineTests(unittest.TestCase):
@@ -72,7 +80,8 @@ class NeonJackpotEngineTests(unittest.TestCase):
         self.assertEqual(tuple(engine._reels), targets)
         self.assertEqual(engine.phase, PHASE_CELEBRATE)
         self.assertTrue(engine.jackpot_win)
-        self.assertGreater(engine.last_win, 100)
+        self.assertEqual(engine.last_win, 50 + JACKPOT_SEED)
+        self.assertEqual(engine.jackpot, JACKPOT_SEED)
         self.assertIn("jackpot", {event.cue for event in events})
 
     def test_every_reel_animation_lands_on_its_predetermined_symbol(self) -> None:
@@ -87,17 +96,94 @@ class NeonJackpotEngineTests(unittest.TestCase):
             self.assertEqual(snapshot.reel_offsets[reel], 0.0)
 
     def test_two_holds_are_kept_for_exactly_one_spin(self) -> None:
-        engine = self._engine(("diamond",))
+        engine = self._engine(
+            ("diamond", "lemon", "star", "bell"),
+            rolls=(1.0, 0.0, 0.0),
+        )
+
+        # HOLD is earned by an ordinary paid loss; it is not permanently
+        # available before every spin.
+        self.assertEqual(engine.press(engine.slots.reel_keys[0], 0.1), ())
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(max(engine._stop_times) + 0.01)
+        engine.tick(engine._effect_deadline + 0.01)
         original = tuple(engine._reels)
+        self.assertTrue(engine.holds_available)
+
         engine.press(engine.slots.reel_keys[0], 0.1)
         engine.press(engine.slots.reel_keys[1], 0.2)
         engine.press(engine.slots.reel_keys[2], 0.3)
 
         self.assertEqual(engine._holds, {0, 1})
-        engine.press(engine.slots.spin_key, 1.0)
-        self.assertEqual(tuple(engine._targets), (original[0], original[1], "diamond"))
-        engine.tick(4.0)
+        engine.press(engine.slots.spin_key, engine._effect_deadline + 0.1)
+        self.assertEqual(tuple(engine._targets), (original[0], original[1], "bell"))
+        engine.tick(max(engine._stop_times) + 0.01)
         self.assertFalse(engine._spin_holds)
+        self.assertFalse(engine.holds_available)
+        self.assertEqual(engine.nudges, 0)
+        self.assertEqual(engine.press(engine.slots.reel_keys[0], 20.0), ())
+
+    def test_five_one_spark_spins_grow_the_pot_by_exactly_one(self) -> None:
+        engine = self._engine(("cherry", "lemon", "star") * 5)
+
+        now = 1.0
+        for expected_progress in (1, 2, 3, 4, 0):
+            events = engine.press(engine.slots.spin_key, now)
+            self.assertEqual(events[0].jackpot_progress, expected_progress)
+            engine.tick(max(engine._stop_times) + 0.01)
+            engine.tick(engine._effect_deadline + 0.01)
+            now = engine._effect_deadline + 0.1
+
+        self.assertEqual(engine.jackpot, JACKPOT_SEED + 1)
+        self.assertEqual(engine.jackpot_progress, 0)
+
+    def test_independent_paid_spin_return_stays_below_seventy_percent(self) -> None:
+        engine = self._engine()
+        outcomes = tuple(itertools.product(REEL_STRIP, repeat=3))
+        base_return = sum(engine._evaluate(reels)[0] for reels in outcomes) / len(outcomes)
+        jackpot_rate = sum(engine._evaluate(reels)[2] for reels in outcomes) / len(outcomes)
+        long_run_return = (
+            base_return
+            + 1 / JACKPOT_CONTRIBUTION_DENOMINATOR
+            + JACKPOT_SEED * jackpot_rate
+        )
+
+        self.assertGreater(long_run_return, 0.65)
+        self.assertLess(long_run_return, 0.70)
+
+    def test_recovery_assists_remain_occasional_on_every_difficulty(self) -> None:
+        expected = {
+            "easy": (0.12, 0.05),
+            "normal": (0.10, 0.04),
+            "hard": (0.08, 0.03),
+        }
+
+        self.assertEqual(
+            {
+                name: (settings.nudge_chance, settings.hold_chance)
+                for name, settings in DIFFICULTIES.items()
+            },
+            expected,
+        )
+
+    def test_restart_keeps_the_live_wallet_and_progressive_pot(self) -> None:
+        engine = NeonJackpotEngine(
+            game_layout(15, 5),
+            credits=50,
+            jackpot=222,
+            jackpot_progress=3,
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        engine.credits = 100
+        engine.jackpot = 231
+        engine.jackpot_progress = 4
+        engine.phase = PHASE_RESULTS
+
+        engine.press(engine.layout.start_key, 1.0)
+
+        self.assertEqual(engine.credits, 100)
+        self.assertEqual(engine.jackpot, 231)
+        self.assertEqual(engine.jackpot_progress, 4)
 
     def test_a_losing_spin_can_award_one_nudge(self) -> None:
         engine = self._engine(("cherry", "lemon", "star"), nudge=0.0)
@@ -108,9 +194,25 @@ class NeonJackpotEngineTests(unittest.TestCase):
 
         self.assertEqual(engine.phase, PHASE_READY)
         self.assertEqual(engine.nudges, 1)
+        self.assertFalse(engine.holds_available)
         events = engine.press(engine.slots.reel_keys[0], 5.1)
         self.assertEqual(engine.nudges, 0)
         self.assertEqual(events[0].cue, "nudge")
+
+    def test_a_free_spin_cannot_award_another_recovery_assist(self) -> None:
+        engine = self._engine(
+            ("bolt", "bolt", "bolt", "cherry", "lemon", "star"),
+            nudge=0.0,
+        )
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(max(engine._stop_times) + 0.01)
+        engine.tick(engine._effect_deadline + 0.01)
+
+        engine.press(engine.slots.spin_key, engine._effect_deadline + 0.1)
+        engine.tick(max(engine._stop_times) + 0.01)
+
+        self.assertEqual(engine.nudges, 0)
+        self.assertFalse(engine.holds_available)
 
     def test_three_bolts_award_free_spins_and_multiplier(self) -> None:
         engine = self._engine(("bolt", "bolt", "bolt"))

@@ -207,6 +207,7 @@ class GameManager:
                 engine_kwargs.update(
                     credits=self.economy.balance,
                     jackpot=self.economy.jackpot,
+                    jackpot_progress=self.economy.jackpot_progress,
                 )
             self._engine = engine_type(layout, **engine_kwargs)
             self._game_id = info.id
@@ -447,9 +448,15 @@ class GameManager:
                 scores[engine.score_key] = engine.high_score
                 persist = True
                 self._run_record = True
-            if event.sparks_delta or event.jackpot_value is not None:
+            if (
+                event.sparks_delta
+                or event.jackpot_value is not None
+                or event.jackpot_progress is not None
+            ):
                 self.economy.apply_jackpot(
-                    event.sparks_delta, event.jackpot_value
+                    event.sparks_delta,
+                    event.jackpot_value,
+                    event.jackpot_progress,
                 )
                 # The engine has already applied the same delta. Re-syncing
                 # makes the persisted wallet authoritative if a rescue or
@@ -457,6 +464,7 @@ class GameManager:
                 if self._game_id == "neon_jackpot":
                     engine.credits = self.economy.balance
                     engine.jackpot = self.economy.jackpot
+                    engine.jackpot_progress = self.economy.jackpot_progress
             if event.cue and engine.sound_enabled:
                 if self._sound is not None:
                     self._sound.play(
@@ -626,6 +634,7 @@ class GameManager:
             if self._game_id == "neon_jackpot":
                 self._engine.credits = self.economy.balance
                 self._engine.jackpot = self.economy.jackpot
+                self._engine.jackpot_progress = self.economy.jackpot_progress
 
     def _completed_as_win(self, engine) -> bool:
         if self._game_id in {"circuit_breaker", "memory_match"}:

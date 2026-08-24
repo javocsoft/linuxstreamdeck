@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from ..core.config import DEFAULT_GAME_DIFFICULTY, GAME_DIFFICULTIES
 from .common import PHASE_LOBBY, PHASE_RESULTS, EngineEvent, GameLayout
+from .economy import JACKPOT_CONTRIBUTION_DENOMINATOR, JACKPOT_SEED
 
 GAME_ID = "neon_jackpot"
 GAME_NAME = "Neon Jackpot"
@@ -95,17 +96,18 @@ SYMBOL_WIN_CUES = {
 class SlotDifficulty:
     starting_credits: int
     nudge_chance: float
+    hold_chance: float
     spin_seconds: float
     reward_multiplier: int
 
 
 DIFFICULTIES = {
-    "easy": SlotDifficulty(120, 0.35, 2.25, 1),
-    "normal": SlotDifficulty(100, 0.25, 1.95, 1),
-    # Difficulty changes reel speed and the help offered by nudges. Doubling
-    # every Hard payout made it the only rational choice once credits became a
-    # shared currency, so rewards intentionally stay equal across modes.
-    "hard": SlotDifficulty(80, 0.16, 1.72, 1),
+    "easy": SlotDifficulty(120, 0.12, 0.05, 2.25, 1),
+    "normal": SlotDifficulty(100, 0.10, 0.04, 1.95, 1),
+    # Difficulty changes reel speed and the help offered by nudges/HOLD.
+    # Doubling every Hard payout made it the only rational choice once credits
+    # became a shared currency, so rewards intentionally stay equal across modes.
+    "hard": SlotDifficulty(80, 0.08, 0.03, 1.72, 1),
 }
 
 
@@ -211,6 +213,7 @@ class NeonJackpotSnapshot:
     anticipation: bool
     anticipation_progress: float
     held_reels: tuple[int, ...]
+    holds_available: bool
     nudges: int
     free_spins: int
     multiplier: int
@@ -237,6 +240,7 @@ class NeonJackpotEngine:
         now: float = 0.0,
         credits: int | None = None,
         jackpot: int | None = None,
+        jackpot_progress: int = 0,
     ) -> None:
         self.layout = layout
         self.slots = slot_layout(layout)
@@ -249,9 +253,19 @@ class NeonJackpotEngine:
         self.phase = PHASE_LOBBY
         self.credits = 0
         self.bet = 1
-        self.jackpot = 100
+        self.jackpot = JACKPOT_SEED
+        self.jackpot_progress = max(
+            0,
+            min(
+                JACKPOT_CONTRIBUTION_DENOMINATOR - 1,
+                int(jackpot_progress),
+            ),
+        )
         self._initial_credits = None if credits is None else max(0, int(credits))
-        self._initial_jackpot = None if jackpot is None else max(100, int(jackpot))
+        self._initial_jackpot = (
+            None if jackpot is None else max(JACKPOT_SEED, int(jackpot))
+        )
+        self._has_begun = False
         self.free_spins = 0
         self.multiplier = 1
         self.last_win = 0
@@ -287,6 +301,7 @@ class NeonJackpotEngine:
         self._payout_cue = ""
         self._holds: set[int] = set()
         self._spin_holds: set[int] = set()
+        self.holds_available = False
         self._current_free = False
         self._paytable_page = -1
 
@@ -460,6 +475,7 @@ class NeonJackpotEngine:
             anticipation=self._anticipation_active,
             anticipation_progress=anticipation_progress,
             held_reels=tuple(sorted(self._holds or self._spin_holds)),
+            holds_available=self.holds_available,
             nudges=self.nudges,
             free_spins=self.free_spins,
             multiplier=self.multiplier,
@@ -495,15 +511,19 @@ class NeonJackpotEngine:
     def _begin(self, now: float) -> bool:
         settings = DIFFICULTIES[self.difficulty]
         self.phase = PHASE_READY
-        self.credits = (
-            settings.starting_credits
-            if self._initial_credits is None
-            else self._initial_credits
-        )
+        if not self._has_begun:
+            self.credits = (
+                settings.starting_credits
+                if self._initial_credits is None
+                else self._initial_credits
+            )
+            self.jackpot = (
+                JACKPOT_SEED
+                if self._initial_jackpot is None
+                else self._initial_jackpot
+            )
+            self._has_begun = True
         self.bet = 1
-        self.jackpot = (
-            100 if self._initial_jackpot is None else self._initial_jackpot
-        )
         self.free_spins = 0
         self.multiplier = 1
         self.last_win = 0
@@ -513,6 +533,7 @@ class NeonJackpotEngine:
         self.nudges = 0
         self._holds.clear()
         self._spin_holds.clear()
+        self.holds_available = False
         self._current_free = False
         self._paytable_page = -1
         self._payout_cue = ""
@@ -544,7 +565,12 @@ class NeonJackpotEngine:
         else:
             wager = self.bet
             self.credits -= self.bet
-            self.jackpot += max(1, self.bet // 2)
+            self.jackpot_progress += self.bet
+            growth, self.jackpot_progress = divmod(
+                self.jackpot_progress,
+                JACKPOT_CONTRIBUTION_DENOMINATOR,
+            )
+            self.jackpot += growth
         self.phase = PHASE_SPINNING
         self._current_free = free
         self.last_win = 0
@@ -552,6 +578,7 @@ class NeonJackpotEngine:
         self.winning_symbol = ""
         self.jackpot_win = False
         self.nudges = 0
+        self.holds_available = False
         self._payout_cue = ""
         self._spin_holds = set(self._holds)
         self._holds.clear()
@@ -606,6 +633,7 @@ class NeonJackpotEngine:
                 cue="bet",
                 sparks_delta=-wager,
                 jackpot_value=self.jackpot,
+                jackpot_progress=self.jackpot_progress,
             ),
         ) if wager else ()
 
@@ -636,11 +664,13 @@ class NeonJackpotEngine:
         return (EngineEvent(cue="brake"),)
 
     def _settle(self, now: float, *, allow_nudge: bool) -> tuple[EngineEvent, ...]:
+        spin_was_free = self._current_free
+        used_holds = bool(self._spin_holds)
         factor, symbol, jackpot = self._evaluate(tuple(self._reels))
         reward = self.bet * factor * DIFFICULTIES[self.difficulty].reward_multiplier
         if jackpot:
             reward += self.jackpot
-            self.jackpot = 100
+            self.jackpot = JACKPOT_SEED
         if symbol == "bolt" and factor:
             self.free_spins += 3
             self.multiplier = 2
@@ -664,10 +694,24 @@ class NeonJackpotEngine:
         self.nudges = (
             1
             if allow_nudge
+            and not spin_was_free
+            and not used_holds
             and reward == 0
             and self.credits > 0
             and self._rng.random() < DIFFICULTIES[self.difficulty].nudge_chance
             else 0
+        )
+        # HOLD is a bounded recovery aid, not a permanent strategy. It is only
+        # offered after an ordinary paid loss, never alongside a nudge, after a
+        # free spin, after a win, or immediately after a spin that used HOLD.
+        self.holds_available = bool(
+            allow_nudge
+            and not spin_was_free
+            and not used_holds
+            and reward == 0
+            and self.credits > 0
+            and not self.nudges
+            and self._rng.random() < DIFFICULTIES[self.difficulty].hold_chance
         )
         changed = self.credits > self.high_score
         if changed:
@@ -694,6 +738,7 @@ class NeonJackpotEngine:
                 high_score_changed=changed,
                 sparks_delta=reward,
                 jackpot_value=self.jackpot,
+                jackpot_progress=self.jackpot_progress,
             ),
         )
 
@@ -708,6 +753,8 @@ class NeonJackpotEngine:
         return (EngineEvent(cue="nudge"), *self._settle(now, allow_nudge=False))
 
     def _toggle_hold(self, reel: int) -> tuple[EngineEvent, ...]:
+        if not self.holds_available:
+            return ()
         if reel in self._holds:
             self._holds.remove(reel)
         elif len(self._holds) < 2:

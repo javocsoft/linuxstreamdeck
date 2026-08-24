@@ -366,7 +366,7 @@ linuxstreamdeck/
 | `game.settings` | — | The active game's difficulty, sound choice or record changed and must be persisted. |
 | `game.request` | `game:str` | Start another game only after the current exclusive session released the deck. |
 | `game.completed` | `game, difficulty, won, record` | One paid run ended; drives one-time game challenges. |
-| `arcade.state` | `balance, jackpot, unlocked, completed, next_refill_at, …` | Wallet/progress snapshot for UI, tray and active Jackpot. |
+| `arcade.state` | `balance, jackpot, jackpot_progress, unlocked, completed, next_refill_at, …` | Wallet/progress snapshot for UI, tray and active Jackpot. |
 | `arcade.refill` | `amount, balance, sound, visual` | The eligible zero-balance 24-hour rescue was granted. |
 | `arcade.challenge` | `id, title, reward, balance` | One success-only or configuration challenge was awarded. |
 | `configuration.changed` | — | Durable configuration may satisfy a retroactive Spark Challenge. |
@@ -1517,9 +1517,10 @@ The first valid UNLOCK press queues `unlock_prompt`; the successful debit queues
 the distinct `unlock_success` achievement cue. Both are global Arcade assets,
 not files borrowed from any individual game's self-contained asset directory.
 
-Unlocks, wallet, progressive jackpot, completed challenges, next refill UTC
-timestamp and the two refill-alert switches live in `ArcadeSettings`, so JSON,
-automatic backups and `.lsdconfig` exports preserve all of them. There is no
+Unlocks, wallet, progressive jackpot, its fractional fifth-Spark contribution
+remainder, completed challenges, next refill UTC timestamp and the two
+refill-alert switches live in `ArcadeSettings`, so JSON, automatic backups and
+`.lsdconfig` exports preserve all of them. There is no
 Free Play switch. Deck Sparks are local fictional data with no purchase,
 real-money value or cash-out, and are deliberately not encrypted or presented
 as cheat-proof. When the balance is zero, an overdue 24-hour eligibility grants
@@ -1604,20 +1605,32 @@ state-driven and removed again for an available row.
   score/Overdrive-surge upgrades. The highest score is the record.
 - `neon_jackpot.py` is a three-reel arcade slot game using the global fictional
   Deck Sparks wallet
-  only, with no payment, real-money stake or cash-out path. A spin chooses all
-  unheld outcomes before animation begins; pressing a moving reel only brings
-  its predetermined stop time forward. Up to two reels may be held for exactly
-  one following spin. WILD substitutes in a three-symbol match, any two cherries
+  only, with no payment, real-money stake or cash-out path. A fresh progressive
+  pot starts and resets after a win at `JACKPOT_SEED=40`; loading preserves an
+  existing pot above that floor. Every paid spin contributes exactly 20% of its
+  wager. `jackpot_progress` persists the remainder as zero to four fifths, so
+  bets of one or two Sparks do not round a whole Spark into the pot. A spin
+  chooses all unheld outcomes before animation begins; pressing a moving reel
+  only brings its predetermined stop time forward. Both recovery paths require
+  an ordinary paid, unheld loss: NUDGE may advance one reel by one position and,
+  only when no nudge was granted, HOLD may retain up to two reels for exactly one
+  following spin. Neither is offered after a win, free spin or held spin, they
+  are never offered together, and assisted spins cannot chain. WILD substitutes
+  in a three-symbol match, any two cherries
   return the bet, three sevens add the growing
-  jackpot, and three bolts add three free spins and a 2x multiplier. A losing
-  spin may grant one one-shot nudge that advances the chosen reel one strip
-  position and settles once more. The Info control cycles `PAYTABLE_HINTS`, the
+  jackpot, and three bolts add three free spins and a 2x multiplier. A granted
+  one-shot nudge advances the chosen reel one strip position and settles once
+  more. The Info control cycles `PAYTABLE_HINTS`, the
   declared 3-match, two-cherry, bolt and jackpot rules, rather than hiding the
-  payout model. Easy/Normal/Hard use 35%/25%/16% nudge chances and
-  2.25/1.95/1.72-second base spins. Payout multipliers stay equal: once the
-  wallet buys other games, Hard doubling every reward would make every other
-  difficulty an irrational economy choice. The wallet and growing progressive
-  jackpot persist across sessions. The highest bankroll is the record.
+  payout model. Easy/Normal/Hard use 12%/10%/8% nudge chances, 5%/4%/3% hold
+  chances and 2.25/1.95/1.72-second base spins. Payout multipliers stay equal:
+  once the wallet buys other games, Hard doubling every reward would make every
+  other difficulty an irrational economy choice. The wallet and growing progressive
+  jackpot and fractional contribution remainder persist across sessions. The
+  highest bankroll is the record. A deterministic optimal-strategy simulation
+  over 1,000,000 paid spins per difficulty measured 86.81%/84.38%/82.06% total
+  RTP on Easy/Normal/Hard respectively, including assists and the progressive
+  pot; treat those figures as balance checks rather than a per-session promise.
 
   A paid spin first exposes a bounded `WAGER_SECONDS` presentation phase: the
   bet and jackpot accounting is already committed, but reel motion and its
@@ -1749,8 +1762,9 @@ Colour Mastermind persists best attempt counts and Neon Relay persists high
 scores through `relay_difficulty`, `relay_sound_enabled`, `relay_volume` and
 `relay_high_scores`; Neon Jackpot uses `slot_difficulty`, `slot_sound_enabled`,
 `slot_volume` and `slot_high_scores` for its highest bankrolls. Its nested
-`ArcadeSettings` stores the shared wallet/progressive jackpot, permanent
-unlocks, completed challenge IDs, refill eligibility and alert switches.
+`ArcadeSettings` stores the shared wallet/progressive jackpot, its persisted
+`jackpot_progress` remainder in fifths, permanent unlocks, completed challenge
+IDs, refill eligibility and alert switches.
 `game.settings`
 asks the GTK
 thread to save only when the active game's choice or record actually changes.
@@ -1769,7 +1783,9 @@ rotation/stasis and representative key/HUD rendering. `tests/test_games.py`
 pins the manager's exclusive Plus-dial routing. `tests/test_classic_games.py`
 pins exact per-game asset isolation and persisted settings for all nine;
 `tests/test_neon_jackpot.py` pins its minimum geometry, adaptive reel layouts,
-predetermined outcomes/braking, one-spin holds, one-shot nudge, bolt bonus,
+predetermined outcomes/braking, paid-unheld-loss-only non-chainable holds and
+nudge, exact 20% progressive contribution, the 40-Spark reset floor,
+the independent-spin return bound, difficulty assist probabilities, bolt bonus,
 delayed paid-spin wager, fair anticipation, distinct reel impacts, tiered
 celebrations, jackpot stages, expanded sounds, Plus controls, sprites and
 representative 8/15/32-key and HUD rendering. Finally,
@@ -3875,7 +3891,9 @@ ignored and you will chase a ghost.
    by the reported ticks and spends 40 charge on immediate stasis for a dial or
    strip press. Neon Jackpot must refuse layouts below eight display keys; keep
    its 4x2/5x3/8x4 reel/control layouts, predetermined outcomes despite braking,
-   two one-spin holds, one-shot nudge, fictional Sparks/bets/progressive jackpot, bolt free
+   recovery only after an ordinary paid unheld loss, with either at most two
+   one-spin holds or one nudge and never both, and no help after a win, free spin
+   or held spin; keep fictional Sparks/bets/progressive jackpot, bolt free
    spins/multiplier and Plus reel controls. Preserve its committed Bet-to-Jackpot
    wager phase, outcome-neutral third-reel anticipation, three distinct impact
    windows, symbol-tier celebrations and four-act jackpot sequence. It must never
@@ -3893,7 +3911,10 @@ ignored and you will chase a ghost.
    Play switch, and a 100-Spark rescue only when both zero balance and 24-hour
    eligibility are true. UNLOCK needs confirmation; EARN SPARKS must release the
    current session before requesting Neon Jackpot. Persist/export wallet,
-   progressive pot, unlocks, challenges, refill time and alert switches. Defer
+   progressive pot and its fifth-Spark contribution remainder, unlocks,
+   challenges, refill time and alert switches. Keep the pot floor/reset at 40,
+   preserve larger existing pots, and feed it exactly 20% of each paid wager
+   without per-spin rounding. Defer
    refill sound/visuals during games and OBS output. Challenges are stable,
    one-time IDs: scan durable configuration retroactively, but reward service
    operations only from success events and never reward repetition or risky

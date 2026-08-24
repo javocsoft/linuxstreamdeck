@@ -12,7 +12,10 @@ from .catalog import GAME_BY_ID
 STARTING_SPARKS = 250
 REFILL_SPARKS = 100
 REFILL_SECONDS = 24 * 60 * 60
-JACKPOT_SEED = 100
+JACKPOT_SEED = 40
+# Paid spins contribute exactly 20% of their wager. The remainder is persisted
+# in fifths so low bets cannot round a whole Spark into the pot on every spin.
+JACKPOT_CONTRIBUTION_DENOMINATOR = 5
 MAX_SPARKS = MAX_GAME_SCORE
 
 
@@ -49,6 +52,23 @@ class ArcadeEconomy:
                 unlocked.update(starters)
                 self.settings.unlocked_games = sorted(unlocked)
                 changed = True
+            jackpot = max(
+                JACKPOT_SEED,
+                min(MAX_SPARKS, int(self.settings.jackpot)),
+            )
+            progress = max(0, int(self.settings.jackpot_progress))
+            jackpot = min(
+                MAX_SPARKS,
+                jackpot + progress // JACKPOT_CONTRIBUTION_DENOMINATOR,
+            )
+            progress %= JACKPOT_CONTRIBUTION_DENOMINATOR
+            if (
+                jackpot != self.settings.jackpot
+                or progress != self.settings.jackpot_progress
+            ):
+                self.settings.jackpot = jackpot
+                self.settings.jackpot_progress = progress
+                changed = True
             if self.settings.next_refill_at <= 0:
                 self.settings.next_refill_at = self._wall_clock() + REFILL_SECONDS
                 changed = True
@@ -73,6 +93,17 @@ class ArcadeEconomy:
     def jackpot(self) -> int:
         with self._lock:
             return max(JACKPOT_SEED, int(self.settings.jackpot))
+
+    @property
+    def jackpot_progress(self) -> int:
+        with self._lock:
+            return max(
+                0,
+                min(
+                    JACKPOT_CONTRIBUTION_DENOMINATOR - 1,
+                    int(self.settings.jackpot_progress),
+                ),
+            )
 
     def is_unlocked(self, game_id: str) -> bool:
         info = GAME_BY_ID.get(str(game_id))
@@ -129,7 +160,12 @@ class ArcadeEconomy:
             self.check_refill()
         return True
 
-    def apply_jackpot(self, sparks_delta: int, jackpot: int | None) -> None:
+    def apply_jackpot(
+        self,
+        sparks_delta: int,
+        jackpot: int | None,
+        jackpot_progress: int | None = None,
+    ) -> None:
         """Commit one atomic Neon Jackpot wager or settlement."""
         with self._lock:
             self.settings.balance = max(
@@ -140,6 +176,14 @@ class ArcadeEconomy:
                 self.settings.jackpot = max(
                     JACKPOT_SEED,
                     min(MAX_SPARKS, int(jackpot)),
+                )
+            if jackpot_progress is not None:
+                self.settings.jackpot_progress = max(
+                    0,
+                    min(
+                        JACKPOT_CONTRIBUTION_DENOMINATOR - 1,
+                        int(jackpot_progress),
+                    ),
                 )
         self._changed("jackpot")
         if self.balance == 0:
@@ -215,6 +259,7 @@ class ArcadeEconomy:
             return {
                 "balance": max(0, int(self.settings.balance)),
                 "jackpot": max(JACKPOT_SEED, int(self.settings.jackpot)),
+                "jackpot_progress": self.jackpot_progress,
                 "unlocked": tuple(self.settings.unlocked_games),
                 "completed": tuple(self.settings.completed_challenges),
                 "next_refill_at": float(self.settings.next_refill_at),
