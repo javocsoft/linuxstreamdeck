@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import unittest
+import wave
 
 from PIL import Image, ImageChops
 
@@ -10,6 +11,7 @@ from linuxstreamdeck.core.events import EventBus
 from linuxstreamdeck.games.common import game_layout
 from linuxstreamdeck.games.manager import GameManager
 from linuxstreamdeck.games.neon_jackpot import (
+    PAYOUT_VISUALS,
     PHASE_CELEBRATE,
     PHASE_READY,
     PHASE_SPINNING,
@@ -112,11 +114,41 @@ class NeonJackpotEngineTests(unittest.TestCase):
     def test_three_bolts_award_free_spins_and_multiplier(self) -> None:
         engine = self._engine(("bolt", "bolt", "bolt"))
         engine.press(engine.slots.spin_key, 1.0)
-        engine.tick(max(engine._stop_times) + 0.01)
+        events = engine.tick(max(engine._stop_times) + 0.01)
 
         self.assertEqual(engine.free_spins, 3)
         self.assertEqual(engine.multiplier, 2)
         self.assertIn("FREE", engine.result_label)
+        self.assertIn("bonus", {event.cue for event in events})
+
+    def test_an_ordinary_prize_plays_the_coin_win_cue(self) -> None:
+        engine = self._engine(("cherry", "cherry", "cherry"))
+        engine.press(engine.slots.spin_key, 1.0)
+
+        events = engine.tick(max(engine._stop_times) + 0.01)
+
+        self.assertGreater(engine.last_win, 0)
+        self.assertIn("win", {event.cue for event in events})
+
+    def test_credit_display_counts_up_on_the_coin_cadence(self) -> None:
+        engine = self._engine(("cherry", "cherry", "cherry"))
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(max(engine._stop_times) + 0.01)
+        started = engine._effect_started
+        duration, delay, _coins = PAYOUT_VISUALS["win"]
+        base = engine.credits - engine.last_win
+
+        before = engine.snapshot(started + delay - 0.01)
+        first_coin = engine.snapshot(started + delay + 0.001)
+        middle = engine.snapshot(started + delay + (duration - delay) * 0.55)
+        finished = engine.snapshot(started + duration)
+
+        self.assertEqual(before.display_credits, base)
+        self.assertGreater(first_coin.display_credits, base)
+        self.assertGreater(middle.display_credits, first_coin.display_credits)
+        self.assertEqual(finished.display_credits, engine.credits)
+        self.assertGreater(first_coin.credit_pulse, 0.9)
+        self.assertEqual(finished.credit_pulse, 0.0)
 
     def test_plus_dials_change_bet_spin_and_brake_reels(self) -> None:
         engine = NeonJackpotEngine(
@@ -183,6 +215,35 @@ class NeonJackpotRenderTests(unittest.TestCase):
                 self.assertEqual(image.getpixel((0, 0))[3], 0)
                 self.assertIsNotNone(image.getbbox())
         self.assertEqual(len(tuple(ASSET_DIR.glob("*.png"))), 8)
+
+    def test_coin_payouts_grow_with_the_size_of_the_prize(self) -> None:
+        durations = {}
+        for name in ("win", "bonus", "jackpot"):
+            with wave.open(str(ASSET_DIR / f"{name}.wav"), "rb") as sound:
+                durations[name] = sound.getnframes() / sound.getframerate()
+
+        self.assertGreater(durations["win"], 0.9)
+        self.assertGreater(durations["bonus"], durations["win"])
+        self.assertGreater(durations["jackpot"], durations["bonus"])
+
+    def test_credit_key_flashes_without_changing_the_payout_step(self) -> None:
+        engine = NeonJackpotEngine(
+            game_layout(15, 5),
+            rng=_OutcomeRandom(("cherry", "cherry", "cherry")),
+            now=0.0,
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(max(engine._stop_times) + 0.01)
+        duration, delay, coins = PAYOUT_VISUALS["win"]
+        interval = (duration - delay) / coins
+        bright = engine.snapshot(engine._effect_started + delay + 0.001)
+        dim = engine.snapshot(engine._effect_started + delay + interval * 0.8)
+
+        self.assertEqual(bright.display_credits, dim.display_credits)
+        bright_key = render_keys(bright, (72, 72))[engine.slots.bank_key]
+        dim_key = render_keys(dim, (72, 72))[engine.slots.bank_key]
+        self.assertIsNotNone(ImageChops.difference(bright_key, dim_key).getbbox())
 
     def test_every_supported_geometry_renders_a_complete_cabinet(self) -> None:
         for keys, columns in ((8, 4), (15, 5), (32, 8)):

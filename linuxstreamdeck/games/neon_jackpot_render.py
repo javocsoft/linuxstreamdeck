@@ -211,13 +211,19 @@ def _control_key(snapshot: NeonJackpotSnapshot, index: int, size) -> Image.Image
         )
     if index == slots.bank_key:
         shared = slots.bank_key == slots.jackpot_key
+        paying = snapshot.phase == PHASE_CELEBRATE and bool(snapshot.last_win)
+        flashing = snapshot.credit_pulse >= 0.28
+        badge = f"+{snapshot.last_win}" if paying else (
+            f"J{snapshot.jackpot}" if shared else ""
+        )
         return renderer.compose(
             size=size,
-            bg="#102d25",
-            center_text=str(snapshot.credits),
+            bg="#6a5112" if flashing else "#173d30" if paying else "#102d25",
+            center_text=str(snapshot.display_credits),
             label="CREDITS",
-            badge=f"J{snapshot.jackpot}" if shared else "",
-            text_color=GOLD,
+            badge=badge,
+            text_color="#fff3a8" if flashing else GOLD,
+            active=flashing,
         )
     if index == slots.jackpot_key:
         return renderer.compose(
@@ -327,7 +333,13 @@ def neon_jackpot_hud(
             )
 
         stats_left = panel_left + 3 * (panel_width + 8) + 18
-        draw.text((stats_left, 12), f"BANK {snapshot.credits}", font=value, fill=INK)
+        bank_colour = "#fff3a8" if snapshot.credit_pulse >= 0.28 else INK
+        draw.text(
+            (stats_left, 12),
+            f"BANK {snapshot.display_credits}",
+            font=value,
+            fill=bank_colour,
+        )
         draw.text((stats_left, 40), f"BET {snapshot.bet}", font=small, fill=GOLD)
         draw.text((stats_left + 100, 40), f"JACK {snapshot.jackpot}", font=small, fill=GOLD)
         result = snapshot.result_label or "PRESS SPIN"

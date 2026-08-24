@@ -60,6 +60,48 @@ def join(*parts: list[float], gap: float = 0.0) -> list[float]:
     return output
 
 
+def coin_hit(pitch: float, *, seed: int) -> list[float]:
+    """One short, inharmonic metal strike for a slot-machine coin tray."""
+    rng = random.Random(seed)
+    seconds = 0.115
+    count = round(seconds * RATE)
+    phases = tuple(rng.uniform(0.0, math.tau) for _part in range(4))
+    partials = (1710.0, 2580.0, 3910.0, 5470.0)
+    weights = (1.0, 0.72, 0.44, 0.25)
+    samples: list[float] = []
+    for index in range(count):
+        t = index / RATE
+        attack = min(1.0, t / 0.0015)
+        envelope = attack * math.exp(-31.0 * t)
+        ring = sum(
+            weight * math.sin(math.tau * frequency * pitch * t + phase)
+            for frequency, weight, phase in zip(partials, weights, phases)
+        ) / sum(weights)
+        impact = rng.uniform(-1.0, 1.0) * math.exp(-90.0 * t) * 0.22
+        samples.append(max(-1.0, min(1.0, (ring + impact) * envelope * 0.48)))
+    return samples
+
+
+def coin_payout(count: int, *, seed: int, pace: float) -> list[float]:
+    """A deterministic cascade of varied, slightly overlapping coin strikes."""
+    rng = random.Random(seed)
+    events: list[tuple[int, list[float]]] = []
+    offset = 0.0
+    for number in range(max(1, int(count))):
+        pitch = rng.uniform(0.88, 1.14)
+        events.append(
+            (round(offset * RATE), coin_hit(pitch, seed=seed * 101 + number))
+        )
+        offset += float(pace) * rng.uniform(0.72, 1.24)
+
+    length = max(start + len(sound) for start, sound in events)
+    output = [0.0] * length
+    for start, sound in events:
+        for index, sample in enumerate(sound):
+            output[start + index] += sample
+    return [max(-1.0, min(1.0, sample)) for sample in output]
+
+
 def write(game_id: str, name: str, samples: list[float]) -> None:
     directory = SOUND_ROOT / game_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -214,6 +256,7 @@ def main() -> None:
             tone(0.07, (659.0, 988.0), volume=0.22),
             tone(0.07, (784.0, 1175.0), volume=0.23),
             tone(0.17, (988.0, 1480.0), volume=0.25),
+            coin_payout(8, seed=301, pace=0.085),
             gap=0.015,
         ),
         "slot-lose.wav": join(
@@ -225,12 +268,14 @@ def main() -> None:
             tone(0.06, (784.0, 1568.0), volume=0.21),
             tone(0.06, (988.0, 1976.0), volume=0.23),
             tone(0.18, (1318.0, 1976.0, 2637.0), volume=0.25),
+            coin_payout(14, seed=401, pace=0.072),
             gap=0.012,
         ),
         "slot-jackpot.wav": join(
             *(tone(0.07, (frequency, frequency * 1.5), volume=0.23)
               for frequency in (523.0, 659.0, 784.0, 988.0, 1175.0)),
             tone(0.32, (1046.0, 1568.0, 2093.0), volume=0.27, fall=0.65),
+            coin_payout(24, seed=501, pace=0.060),
             gap=0.014,
         ),
         "slot-start.wav": join(

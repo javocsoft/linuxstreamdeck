@@ -66,6 +66,16 @@ MAX_REEL_SPEED = 4.5
 MAX_BRAKE_SPEED = 8.0
 REEL_STAGGER_SECONDS = 0.25
 
+# Celebration length, delay before the first synthesized coin reaches the
+# tray, and number of audible coin strikes.  The credit key uses the same
+# timing, so its count-up and flashes follow the bundled WAV rather than a
+# separate arbitrary animation.
+PAYOUT_VISUALS = {
+    "win": (1.20, 0.35, 8),
+    "bonus": (1.55, 0.33, 14),
+    "jackpot": (2.45, 0.75, 24),
+}
+
 
 @dataclass(frozen=True)
 class SlotDifficulty:
@@ -167,6 +177,8 @@ class NeonJackpotSnapshot:
     difficulty: str
     sound_enabled: bool
     credits: int
+    display_credits: int
+    credit_pulse: float
     bet: int
     jackpot: int
     high_score: int
@@ -235,6 +247,7 @@ class NeonJackpotEngine:
         self._spin_started = float(now)
         self._effect_started = float(now)
         self._effect_deadline = float(now)
+        self._payout_cue = ""
         self._holds: set[int] = set()
         self._spin_holds: set[int] = set()
         self._current_free = False
@@ -344,6 +357,7 @@ class NeonJackpotEngine:
         if self.phase == PHASE_CELEBRATE:
             duration = max(0.001, self._effect_deadline - self._effect_started)
             effect_progress = max(0.0, min(1.0, (now - self._effect_started) / duration))
+        display_credits, credit_pulse = self._credit_display(now)
         return NeonJackpotSnapshot(
             phase=self.phase,
             layout=self.layout,
@@ -351,6 +365,8 @@ class NeonJackpotEngine:
             difficulty=self.difficulty,
             sound_enabled=self.sound_enabled,
             credits=self.credits,
+            display_credits=display_credits,
+            credit_pulse=credit_pulse,
             bet=self.bet,
             jackpot=self.jackpot,
             high_score=self.high_score,
@@ -409,6 +425,7 @@ class NeonJackpotEngine:
         self._spin_holds.clear()
         self._current_free = False
         self._paytable_page = -1
+        self._payout_cue = ""
         self._reels = ["cherry", "lemon", "bell"]
         self._targets = list(self._reels)
         self._target_positions = [self._strip_index(symbol) for symbol in self._targets]
@@ -438,6 +455,7 @@ class NeonJackpotEngine:
         self.winning_symbol = ""
         self.jackpot_win = False
         self.nudges = 0
+        self._payout_cue = ""
         self._spin_holds = set(self._holds)
         self._holds.clear()
         self._start_positions = [self._strip_index(symbol) for symbol in self._reels]
@@ -540,8 +558,11 @@ class NeonJackpotEngine:
             self.new_high_score = True
         self.phase = PHASE_CELEBRATE
         self._effect_started = float(now)
-        self._effect_deadline = float(now) + (1.55 if jackpot else 1.0 if reward else 0.62)
-        cue = "jackpot" if jackpot else "bonus" if symbol == "bolt" and factor else "win" if reward else "lose"
+        bonus = symbol == "bolt" and bool(factor)
+        cue = "jackpot" if jackpot else "bonus" if bonus else "win" if reward else "lose"
+        self._payout_cue = cue
+        effect_seconds = PAYOUT_VISUALS.get(cue, (0.62, 0.0, 0))[0]
+        self._effect_deadline = float(now) + effect_seconds
         return (EngineEvent(cue=cue, high_score_changed=changed),)
 
     def _nudge(self, reel: int, now: float) -> tuple[EngineEvent, ...]:
@@ -602,6 +623,32 @@ class NeonJackpotEngine:
             self._segment_travel[reel] + elapsed * self._reel_speeds[reel],
             self._total_steps[reel],
         )
+
+    def _credit_display(self, now: float) -> tuple[int, float]:
+        visual = PAYOUT_VISUALS.get(self._payout_cue)
+        if self.phase != PHASE_CELEBRATE or not self.last_win or visual is None:
+            return self.credits, 0.0
+
+        effect_seconds, coin_delay, coin_count = visual
+        elapsed = max(0.0, float(now) - self._effect_started)
+        base = max(0, self.credits - self.last_win)
+        if elapsed < coin_delay:
+            return base, 0.0
+
+        cascade = max(0.001, effect_seconds - coin_delay)
+        progress = max(0.0, min(1.0, (elapsed - coin_delay) / cascade))
+        if progress >= 1.0:
+            return self.credits, 0.0
+
+        # Each audible strike advances one payout step. Large jackpots batch
+        # several credits per strike rather than stretching the sound for
+        # minutes; small wins still visibly count one credit at a time.
+        position = progress * coin_count
+        step = min(coin_count, int(position) + 1)
+        paid = math.ceil(self.last_win * step / coin_count)
+        coin_phase = position % 1.0
+        pulse = max(0.0, 1.0 - coin_phase / 0.62)
+        return min(self.credits, base + paid), pulse
 
     def _aligned_steps(self, reel: int, minimum: float) -> int:
         size = len(DISPLAY_STRIP)
