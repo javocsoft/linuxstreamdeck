@@ -652,7 +652,7 @@ def _control_key(snapshot: NeonJackpotSnapshot, index: int, size) -> Image.Image
                 else "#102d25"
             ),
             center_text=str(snapshot.display_credits),
-            label="JACKPOT!" if paying and snapshot.jackpot_win else "CREDITS",
+            label="JACKPOT!" if paying and snapshot.jackpot_win else "SPARKS",
             badge=badge,
             text_color="#fff3a8" if flashing else GOLD,
             active=flashing or wager_lands,
@@ -753,7 +753,7 @@ def render_neon_jackpot_keys(
                     size=size,
                     bg="#351921",
                     center_text=str(snapshot.high_score),
-                    label="BEST BANK",
+                    label="BEST SPARKS",
                     text_color=GOLD,
                 )
         return tuple(images)
@@ -775,7 +775,7 @@ def neon_jackpot_hud(
         draw.text((16, 9), "NEON JACKPOT", font=title, fill=GOLD)
 
         if snapshot.phase == PHASE_LOBBY:
-            line = "ARCADE CREDITS ONLY  ·  THREE REELS  ·  ONE PAYLINE"
+            line = "DECK SPARKS ONLY  ·  THREE REELS  ·  ONE PAYLINE"
             draw.text((205, 14), line, font=value, fill=INK)
             hint = "Dial 1: bet/spin  ·  Dials 2-4: brake, hold or nudge"
             draw.text((205, height - 25), hint, font=small, fill="#9db5ad")
@@ -813,7 +813,7 @@ def neon_jackpot_hud(
         bank_colour = "#fff3a8" if snapshot.credit_pulse >= 0.28 else INK
         draw.text(
             (stats_left, 12),
-            f"BANK {snapshot.display_credits}",
+            f"SPARKS {snapshot.display_credits}",
             font=value,
             fill=bank_colour,
         )

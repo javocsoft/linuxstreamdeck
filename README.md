@@ -97,7 +97,11 @@ on the same hardware as the scene switches.
   synthesized sounds and a record kept separately for each deck geometry and
   difficulty. Eight adapt from the six-key Mini to the XL; Neon Jackpot needs at
   least eight display keys. On Stream Deck +, the LCD strip becomes a game HUD,
-  mirrored below the virtual deck.
+  mirrored below the virtual deck. A fresh installation includes **250 Deck
+  Sparks**: Neon Jackpot earns and wagers them, permanent unlocks open the other
+  games, and every run has a small visible price. One-time **Spark Challenges**
+  reward useful features such as profiles, folders, OBS, Steam and portable
+  backups; there are no purchases, real-money stakes or cash-out.
 - 🔎 **Search everything** — find an action by what it does instead of which
   category it lives in, and find a key by label, action or value across every
   profile, page and folder.
@@ -218,7 +222,8 @@ on the same hardware as the scene switches.
   and you can change or remove any of them. Decline it and the deck stays empty.
 - 💾 **Portable configuration backups** — export or import profiles, pages, keys,
   settings, custom key icons, the custom exit image and referenced playback or
-  timer audio in one file.
+  timer audio in one file. Arcade Sparks, unlocks and completed challenges travel
+  with the same backup.
 - 🕓 **Automatic backups you can roll back to** — earlier configurations are kept
   on their own; pick one by date and by what it holds, and restore it. The
   current one is saved first, so a restore can itself be undone.
@@ -989,19 +994,50 @@ from there still protects unsaved key changes, reopening the window if needed.
 
 ### Playing the built-in games
 
-Open the LinuxStreamDeck status menu, then choose **Games** and one of the nine
-games. The selected game temporarily owns every key and the virtual deck, so
+Open the LinuxStreamDeck status menu, then choose **Games**. Its first row shows
+the current Deck Sparks balance; every game row shows its per-run price or
+permanent unlock price. **Neon Jackpot**, **Mole Smash** and **Circuit Breaker**
+are unlocked from the start. The other six remain visible and open a deck-wide
+unlock screen with **Unlock**, **Earn Sparks** and **Back**, so a locked game is
+never mistaken for a missing one. Unlocking asks for a second press before it
+spends anything: the first press plays a short confirmation cue, while a
+different achievement sound confirms the permanent unlock. The game rows in
+**⋮ → Arcade…** are clickable too, so choosing a locked title takes the deck
+straight to that unlock screen. Reopening Arcade presents the existing window
+instead of stacking another copy of it.
+
+The selected game temporarily owns every key and the virtual deck, so
 every physical key edge, dial gesture and LCD tap is consumed before configured
 actions, and none of your configured actions can fire while you play. Every
 lobby is drawn
 directly on the keys:
 
-- **START** begins a new game. Mole Smash and Pulse Memory start with a
+- **START** shows the price and current balance, then pays for and begins a new
+  run. Mole Smash and Pulse Memory start with a
   three-second countdown.
 - **Easy / Normal / Hard** cycles the difficulty. The choice is remembered.
 - **Sound** toggles the bundled effects. The choice is remembered too.
 - **Best** shows that game's record for this deck shape and difficulty.
 - **Back** restores the profile, page and folder that were visible before play.
+
+Run prices are 5 Sparks for Circuit Breaker, Pulse Memory and Tic-Tac-Toe; 10
+for Mole Smash, Memory Match, Minesweeper and Colour Mastermind; and 15 for Neon
+Relay. Permanent unlocks cost 60 for Tic-Tac-Toe, 75 for Pulse Memory, 90 for
+Memory Match, 100 for Minesweeper, 120 for Colour Mastermind and 150 for Neon
+Relay. Unlocks do not make future runs free. Neon Jackpot has free entry and
+uses its selectable 1/2/5/10-Spark wager on each paid spin.
+
+If the wallet is empty and its 24-hour eligibility time has arrived, it receives
+100 rescue Sparks. If LinuxStreamDeck was closed, the grant is applied on the
+next start. **⋮ → Arcade…** shows the balance, countdown, game access and every
+Spark Challenge; the refill sound and restrained gold deck flash can be disabled
+independently. Both are deferred while a built-in game owns the deck or OBS is
+recording/streaming. Existing configurations are scanned once and receive one
+summary for useful milestones already completed; successful OBS/Steam actions
+are rewarded only after they actually return successfully. Rewards are one-time,
+so repeatedly pressing a key cannot farm Sparks. Completed challenges use a
+green-tinted row, check mark and highlighted reward instead of relying on the
+word “Completed” alone.
 
 - **Mole Smash:** hit a mole before it disappears for 10 points; a rarer golden
   mole is worth 25. An empty-hole press costs 2 points and breaks the combo.
@@ -1052,8 +1088,10 @@ directly on the keys:
   score and Overdrive surge. Easy, Normal and Hard change the starting speed,
   speed floor, route visibility, pre-aligned safe tiles and starting shields; the
   high score is kept per deck geometry and difficulty.
-- **Neon Jackpot:** play a three-reel arcade slot machine using fictional
-  credits only: there is no real-money betting, payment or cash-out. Cycle the
+- **Neon Jackpot:** play a three-reel arcade slot machine using the same Deck
+  Sparks as the whole Arcade: there is no real-money betting, payment or
+  cash-out. Its growing jackpot and wallet persist between sessions, backups and
+  exported configurations. Cycle the
   bet, then press Spin; the Info key cycles through the complete paytable.
   Three matching symbols pay according to their symbol;
   WILD substitutes for another symbol, three sevens win the growing jackpot,
@@ -1062,8 +1100,9 @@ directly on the keys:
   when Spin was pressed. Between spins, press up to two reels to HOLD them for
   exactly the next spin. A losing spin can grant one NUDGE: press the reel to
   advance it once and settle the result again. Easy, Normal and Hard change the
-  starting credits, spin timing, nudge chance and reward multiplier; the highest
-  bankroll is recorded per deck geometry and difficulty. Its compact cabinet
+  spin timing and nudge chance; payouts stay equal so Hard cannot become an
+  economy exploit merely because its reels are faster. The highest bankroll is
+  recorded per deck geometry and difficulty. Its compact cabinet
   uses the Neo or Stream Deck + 4x2 grid, while the Original/MK.2 and XL show
   three symbols per reel. A six-key Mini is not supported and the app explains
   the eight-key minimum instead of starting the game.
@@ -1162,11 +1201,12 @@ you want to keep it.
 Use the profiles menu (⋮) in the header to choose **Export configuration** or
 **Import configuration**.
 
-- **Export** creates a portable `.lsdconfig` ZIP archive. Format v4 contains the
+- **Export** creates a portable `.lsdconfig` ZIP archive. Format v5 contains the
   full JSON configuration including folder keys and everything inside them,
   custom key icons, supported audio referenced by
   **Play audio file** or a countdown timer's completion sound, screen saver and
-  after-exit display settings, the selected custom exit image, and non-secret
+  after-exit display settings, the selected custom exit image, Deck Sparks,
+  permanent game unlocks, completed Spark Challenges, and non-secret
   OBS settings, but never the OBS password or provider API keys.
   Identical audio files are stored once, even when both actions reference the
   same content. Each audio file is limited to 200 MiB and bundled audio to
@@ -1182,9 +1222,9 @@ Use the profiles menu (⋮) in the header to choose **Export configuration** or
   restored under `~/.config/linuxstreamdeck/imported-exit-images/`. Archive paths
   and sizes are validated before files are written. Brightness, screen saver,
   after-exit display and OBS settings are applied immediately, and OBS reconnects
-  with the imported settings. The current v4 plus older v1, v2 and v3 exports
-  are accepted; an older LinuxStreamDeck refuses a v4 file rather than
-  silently dropping its folders. The import keeps this computer's keyring credentials and ignores
+  with the imported settings. The current v5 plus older v1-v4 exports are
+  accepted; an older LinuxStreamDeck refuses a v5 file rather than silently
+  dropping Arcade progress. The import keeps this computer's keyring credentials and ignores
   password fields in older exports. When moving to another computer, enter the
   OBS password and any provider API keys again.
 

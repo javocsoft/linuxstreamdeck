@@ -124,7 +124,9 @@ maintenance contract.
   crash/recovery/upgrade/Overdrive/results states, plus Neon Jackpot reel
   motion/braking, wager flight, third-reel anticipation, stop impacts, holds,
   nudges, paytable, symbol-tier wins, bonus, every cinematic jackpot act and
-  results.
+  results. Shared Arcade checks also cover locked, unlock-confirmation,
+  insufficient-funds and paid START/AGAIN screens with readable Spark prices
+  and balances on every supported geometry.
   They run on Mini, Neo,
   Original and XL,
   with Neon Jackpot deliberately skipped on the unsupported Mini, including

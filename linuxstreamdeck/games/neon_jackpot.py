@@ -102,7 +102,10 @@ class SlotDifficulty:
 DIFFICULTIES = {
     "easy": SlotDifficulty(120, 0.35, 2.25, 1),
     "normal": SlotDifficulty(100, 0.25, 1.95, 1),
-    "hard": SlotDifficulty(80, 0.16, 1.72, 2),
+    # Difficulty changes reel speed and the help offered by nudges. Doubling
+    # every Hard payout made it the only rational choice once credits became a
+    # shared currency, so rewards intentionally stay equal across modes.
+    "hard": SlotDifficulty(80, 0.16, 1.72, 1),
 }
 
 
@@ -232,6 +235,8 @@ class NeonJackpotEngine:
         *,
         rng: random.Random | None = None,
         now: float = 0.0,
+        credits: int | None = None,
+        jackpot: int | None = None,
     ) -> None:
         self.layout = layout
         self.slots = slot_layout(layout)
@@ -245,6 +250,8 @@ class NeonJackpotEngine:
         self.credits = 0
         self.bet = 1
         self.jackpot = 100
+        self._initial_credits = None if credits is None else max(0, int(credits))
+        self._initial_jackpot = None if jackpot is None else max(100, int(jackpot))
         self.free_spins = 0
         self.multiplier = 1
         self.last_win = 0
@@ -488,9 +495,15 @@ class NeonJackpotEngine:
     def _begin(self, now: float) -> bool:
         settings = DIFFICULTIES[self.difficulty]
         self.phase = PHASE_READY
-        self.credits = settings.starting_credits
+        self.credits = (
+            settings.starting_credits
+            if self._initial_credits is None
+            else self._initial_credits
+        )
         self.bet = 1
-        self.jackpot = 100
+        self.jackpot = (
+            100 if self._initial_jackpot is None else self._initial_jackpot
+        )
         self.free_spins = 0
         self.multiplier = 1
         self.last_win = 0
@@ -588,7 +601,13 @@ class NeonJackpotEngine:
             self._reel_speeds[reel] = total_steps / duration
             self._stop_times[reel] = self._spin_started + duration
             previous_duration = duration
-        return (EngineEvent(cue="bet"),) if wager else ()
+        return (
+            EngineEvent(
+                cue="bet",
+                sparks_delta=-wager,
+                jackpot_value=self.jackpot,
+            ),
+        ) if wager else ()
 
     def _brake(self, reel: int | None, now: float) -> tuple[EngineEvent, ...]:
         if reel is None or self._stopped[reel] or float(now) < self._spin_started:
@@ -669,7 +688,14 @@ class NeonJackpotEngine:
         self._payout_cue = cue
         effect_seconds = PAYOUT_VISUALS.get(cue, (0.62, 0.0, 0))[0]
         self._effect_deadline = float(now) + effect_seconds
-        return (EngineEvent(cue=cue, high_score_changed=changed),)
+        return (
+            EngineEvent(
+                cue=cue,
+                high_score_changed=changed,
+                sparks_delta=reward,
+                jackpot_value=self.jackpot,
+            ),
+        )
 
     def _nudge(self, reel: int, now: float) -> tuple[EngineEvent, ...]:
         if not self.nudges:

@@ -19,6 +19,9 @@ Read `AGENTS.md` sections 5-6 for the rationale.
 - Read enough surrounding code to prove each finding.
 - Cite exact `path:line` locations.
 - Do not report cosmetic preferences.
+- Treat `games/economy.py` as concurrent persistent state shared by GTK and game
+  workers: each unlock, run debit, Jackpot settlement, challenge and refill
+  must be atomic, bounded and persisted before consumers see its state event.
 
 ## Checklist
 

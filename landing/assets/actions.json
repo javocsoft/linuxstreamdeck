@@ -1775,47 +1775,74 @@
   {
    "id": "mole_smash",
    "name": "Mole Smash",
-   "hint": "Press START, then hit each mole before it disappears."
+   "hint": "Press START, then hit each mole before it disappears.",
+   "play_cost": 10,
+   "unlock_cost": 0,
+   "starter_unlocked": true
   },
   {
    "id": "circuit_breaker",
    "name": "Circuit Breaker",
-   "hint": "Turn every light off in as few moves as possible."
+   "hint": "Turn every light off in as few moves as possible.",
+   "play_cost": 5,
+   "unlock_cost": 0,
+   "starter_unlocked": true
   },
   {
    "id": "pulse_memory",
    "name": "Pulse Memory",
-   "hint": "Watch the illuminated sequence, then repeat it exactly."
+   "hint": "Watch the illuminated sequence, then repeat it exactly.",
+   "play_cost": 5,
+   "unlock_cost": 75,
+   "starter_unlocked": false
   },
   {
    "id": "memory_match",
    "name": "Memory Match",
-   "hint": "Reveal two cards at a time and find every matching pair."
+   "hint": "Reveal two cards at a time and find every matching pair.",
+   "play_cost": 10,
+   "unlock_cost": 90,
+   "starter_unlocked": false
   },
   {
    "id": "minesweeper",
    "name": "Minesweeper",
-   "hint": "Reveal every safe cell; switch to Flag mode to mark suspected mines."
+   "hint": "Reveal every safe cell; switch to Flag mode to mark suspected mines.",
+   "play_cost": 10,
+   "unlock_cost": 100,
+   "starter_unlocked": false
   },
   {
    "id": "tic_tac_toe",
    "name": "Tic-Tac-Toe",
-   "hint": "Make a line of three X marks before the computer does."
+   "hint": "Make a line of three X marks before the computer does.",
+   "play_cost": 5,
+   "unlock_cost": 60,
+   "starter_unlocked": false
   },
   {
    "id": "mastermind",
    "name": "Colour Mastermind",
-   "hint": "Cycle the coloured pegs and crack the hidden code from its clues."
+   "hint": "Cycle the coloured pegs and crack the hidden code from its clues.",
+   "play_cost": 10,
+   "unlock_cost": 120,
+   "starter_unlocked": false
   },
   {
    "id": "neon_relay",
    "name": "Neon Relay",
-   "hint": "Rotate the neon route ahead of the spark and keep it alive."
+   "hint": "Rotate the neon route ahead of the spark and keep it alive.",
+   "play_cost": 15,
+   "unlock_cost": 150,
+   "starter_unlocked": false
   },
   {
    "id": "neon_jackpot",
    "name": "Neon Jackpot",
-   "hint": "Spin neon reels with holds, nudges, suspense and cinematic jackpots."
+   "hint": "Spin neon reels with holds, nudges, suspense and cinematic jackpots.",
+   "play_cost": 0,
+   "unlock_cost": 0,
+   "starter_unlocked": true
   }
  ]
 }

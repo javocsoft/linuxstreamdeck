@@ -26,29 +26,38 @@ class MenuItemTests(unittest.TestCase):
         active_games = next(item for item in active if item["id"] == tray.GAMES_ID)
 
         self.assertEqual(
-            idle_games["children"],
+            idle_games["children"][:2],
             [
-                {"id": tray.CIRCUIT_BREAKER_ID, "label": "Circuit Breaker"},
-                {"id": tray.MASTERMIND_ID, "label": "Colour Mastermind"},
-                {"id": tray.MEMORY_MATCH_ID, "label": "Memory Match"},
-                {"id": tray.MINESWEEPER_ID, "label": "Minesweeper"},
-                {"id": tray.MOLE_SMASH_ID, "label": "Mole Smash"},
-                {"id": tray.NEON_JACKPOT_ID, "label": "Neon Jackpot"},
-                {"id": tray.NEON_RELAY_ID, "label": "Neon Relay"},
-                {"id": tray.PULSE_MEMORY_ID, "label": "Pulse Memory"},
-                {"id": tray.TIC_TAC_TOE_ID, "label": "Tic-Tac-Toe"},
+                {"id": tray.ARCADE_SETTINGS_ID, "label": "Arcade — 250 Sparks"},
+                {"id": tray.SEPARATOR_BEFORE_GAMES_ID, "separator": True},
             ],
         )
+        game_entries = idle_games["children"][2:]
         self.assertEqual(
-            [child["label"] for child in idle_games["children"]],
+            [child["label"].split(" — ", 1)[0] for child in game_entries],
             sorted(
-                (child["label"] for child in idle_games["children"]),
+                (child["label"].split(" — ", 1)[0] for child in game_entries),
                 key=str.casefold,
             ),
         )
+        self.assertIn(
+            {"id": tray.MOLE_SMASH_ID, "label": "Mole Smash — 10 Sparks"},
+            game_entries,
+        )
+        self.assertIn(
+            {
+                "id": tray.NEON_RELAY_ID,
+                "label": "Neon Relay — Unlock 150 Sparks",
+            },
+            game_entries,
+        )
         self.assertEqual(
             active_games["children"],
-            [{"id": tray.STOP_GAME_ID, "label": "Stop Mole Smash"}],
+            [
+                {"id": tray.ARCADE_SETTINGS_ID, "label": "Arcade — 250 Sparks"},
+                {"id": tray.SEPARATOR_BEFORE_GAMES_ID, "separator": True},
+                {"id": tray.STOP_GAME_ID, "label": "Stop Mole Smash"},
+            ],
         )
         profile = next(item for item in active if item["id"] == tray.PROFILES_ID)
         self.assertFalse(profile["enabled"])
@@ -59,7 +68,11 @@ class MenuItemTests(unittest.TestCase):
 
         self.assertEqual(
             games["children"],
-            [{"id": tray.STOP_GAME_ID, "label": "Stop Pulse Memory"}],
+            [
+                {"id": tray.ARCADE_SETTINGS_ID, "label": "Arcade — 250 Sparks"},
+                {"id": tray.SEPARATOR_BEFORE_GAMES_ID, "separator": True},
+                {"id": tray.STOP_GAME_ID, "label": "Stop Pulse Memory"},
+            ],
         )
 
     def test_every_profile_becomes_a_radio_entry(self) -> None:
@@ -90,6 +103,9 @@ class MenuItemTests(unittest.TestCase):
             tray.TIC_TAC_TOE_ID,
             tray.MASTERMIND_ID,
             tray.NEON_RELAY_ID,
+            tray.NEON_JACKPOT_ID,
+            tray.ARCADE_SETTINGS_ID,
+            tray.SEPARATOR_BEFORE_GAMES_ID,
         }
 
         profile_ids = {

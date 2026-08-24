@@ -101,3 +101,8 @@ class EngineEvent:
     settings_changed: bool = False
     high_score_changed: bool = False
     exit_requested: bool = False
+    # Only Neon Jackpot uses these. Keeping the transaction on the same event
+    # as its visual/sound outcome lets the manager commit the global wallet
+    # before anybody sees the updated credit key.
+    sparks_delta: int = 0
+    jackpot_value: int | None = None

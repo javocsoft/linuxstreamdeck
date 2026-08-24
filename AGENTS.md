@@ -207,7 +207,8 @@ Composition root is `app.py::LinuxStreamDeckApp`, which wires everything togethe
 and wraps a single-instance `Adw.Application`. Components communicate through a
 thread-safe **pub/sub `EventBus`**; UI never talks to the device or OBS directly.
 `LinuxStreamDeckApp` also owns shutdown, in a fixed order: status icon,
-controller workers, automatic Twitch-category monitor, HID manager, OBS client.
+controller workers, the bounded Arcade feedback-sound player, automatic
+Twitch-category monitor, HID manager, OBS client.
 Controller workers must stop before the HID manager so no render is submitted
 to a closed device. The category monitor must stop before OBS and Twitch, whose
 state and requests it uses; the deck must stop before OBS so nothing is left
@@ -248,8 +249,12 @@ linuxstreamdeck/
 │   ├── mastermind.py Pure adaptive colour-code and clue engine.
 │   ├── neon_relay.py Pure endless edge-to-edge circuit-routing engine.
 │   ├── neon_jackpot.py Pure three-reel fictional-credit slot engine.
+│   ├── economy.py    Thread-safe persistent Deck Sparks wallet, unlocks and rescue.
+│   ├── challenges.py One-time configuration/action/game Spark Challenges.
 │   ├── manager.py     Shared exclusive input/display session, worker, persistence and restore.
 │   ├── render.py      Snapshot dispatch plus Mole Smash key frames and Plus HUD.
+│   ├── arcade_render.py Shared lock, insufficient-funds and paid START controls.
+│   ├── arcade_audio.py Bounded player for refill and two-stage unlock cues.
 │   ├── *_render.py    Key frames and Plus HUDs for the other eight games.
 │   ├── rendering.py   Shared BASIC-font lobby and HUD rendering helpers.
 │   └── audio.py       Bounded, cancellable workers for the bundled WAV effects.
@@ -338,8 +343,10 @@ linuxstreamdeck/
 │   ├── twitch_settings.py Twitch account, automatic category and mapping dialogs.
 │   ├── ha_settings.py Home Assistant dialog: address, token, and a check that both work.
 │   ├── screensaver_settings.py Screen saver and clean-exit display settings.
+│   ├── arcade_settings.py Wallet, refill options, unlocks and challenge progress.
 │   └── profile_dialog.py New/edit profile dialog (name + description).
 ├── assets/icons/      MDI font (TTF) + icons.json index (bundled, Apache-2.0).
+├── assets/arcade/     Original global Arcade refill/unlock WAVs and license.
 └── assets/games/      One self-contained asset directory per built-in game ID.
 ```
 
@@ -357,6 +364,13 @@ linuxstreamdeck/
 | `obs.outputs` | `recording:bool, streaming:bool` | Immutable output-state snapshot for screen-saver suppression and automatic Twitch categories. |
 | `game.state` | `active:bool, game:str, name:str, phase:str, hint:str` | A built-in game took or released exclusive control; inactive payload strings are empty. |
 | `game.settings` | — | The active game's difficulty, sound choice or record changed and must be persisted. |
+| `game.request` | `game:str` | Start another game only after the current exclusive session released the deck. |
+| `game.completed` | `game, difficulty, won, record` | One paid run ended; drives one-time game challenges. |
+| `arcade.state` | `balance, jackpot, unlocked, completed, next_refill_at, …` | Wallet/progress snapshot for UI, tray and active Jackpot. |
+| `arcade.refill` | `amount, balance, sound, visual` | The eligible zero-balance 24-hour rescue was granted. |
+| `arcade.challenge` | `id, title, reward, balance` | One success-only or configuration challenge was awarded. |
+| `configuration.changed` | — | Durable configuration may satisfy a retroactive Spark Challenge. |
+| `action.succeeded` | `action:str` | An action returned without raising; never emitted for a failed action. |
 | `twitch.state` | `linked:bool, login:str` | A Twitch account was linked, dropped or confirmed. |
 | `twitch.auto_category` | `enabled, paused, streaming, status, detected_*, pending_*, category_name` | The automatic category policy changed; repaint its key and refresh settings. |
 | `notification` | `id:str, title:str, body:str` | Show or replace one quiet desktop notification for background work. |
@@ -1491,6 +1505,47 @@ about GTK, HID, Pillow or audio.
 They share `common.py`'s `GameLayout`, `EngineEvent`, phases and lobby contract:
 Start, difficulty, sound, record and Back. Their rules differ:
 
+`ArcadeEconomy` is the single authority for **Deck Sparks**. A missing legacy
+`games.arcade` object migrates to 250 Sparks and the three starter unlocks
+(Circuit Breaker, Mole Smash and Neon Jackpot). Every non-Jackpot START/AGAIN
+is intercepted by `GameManager` before the pure engine sees it and atomically
+spends the catalogue's per-run price. Locked games stay in the menu and start a
+manager-owned access screen; UNLOCK requires a second press, and EARN SPARKS
+ends the current exclusive session before `game.request` starts Neon Jackpot.
+Never start the replacement while `_finishing` still owns pixels.
+The first valid UNLOCK press queues `unlock_prompt`; the successful debit queues
+the distinct `unlock_success` achievement cue. Both are global Arcade assets,
+not files borrowed from any individual game's self-contained asset directory.
+
+Unlocks, wallet, progressive jackpot, completed challenges, next refill UTC
+timestamp and the two refill-alert switches live in `ArcadeSettings`, so JSON,
+automatic backups and `.lsdconfig` exports preserve all of them. There is no
+Free Play switch. Deck Sparks are local fictional data with no purchase,
+real-money value or cash-out, and are deliberately not encrypted or presented
+as cheat-proof. When the balance is zero, an overdue 24-hour eligibility grants
+100 rescue Sparks; a positive balance leaves an overdue grant ready rather than
+consuming it. The refill sound and full-deck gold pulse are independently
+optional, and `app.py` defers both while a game owns the deck or OBS is recording
+or streaming.
+
+`ChallengeService` awards each stable challenge ID once. Configuration facts
+are scanned retroactively (one summary for existing users); OBS/Steam rewards
+listen only to `action.succeeded` or `obs.connected`, never to a press that may
+have failed. The scan covers configured keys, profiles, page navigation,
+folders, three-step multi keys, toggles, press gestures, Steam game keys, five
+catalogue categories, exports and deck-display settings. Game completion,
+victory and record rewards come from `game.completed`. Adding repetitive or
+risky rewards would turn ordinary control use into farming pressure and is out
+of scope.
+
+`MainWindow` owns at most one `ArcadeSettingsDialog`; repeated menu or tray
+requests present that instance, and its close callback clears the reference.
+Every Games row is activatable and routes through `app.request_game`, preserving
+the unsaved-key guard while allowing a locked title to open its physical-deck
+access screen. Completed challenge rows must remain distinguishable without
+reading their subtitle: green tint, success icon and reward colour are all
+state-driven and removed again for an available row.
+
 - `mole_smash.py` runs a three-second countdown and a 45-second reaction round.
   Normal targets score 10, golden targets 25, an empty press costs 2 and breaks
   the combo; difficulty changes visible/gap timing and targets accelerate.
@@ -1547,7 +1602,8 @@ Start, difficulty, sound, record and Back. Their rules differ:
   completed sectors charge a six-second score-doubling Overdrive. Every third
   cleared sector presents shuffled shield, permanent stasis-slowdown and
   score/Overdrive-surge upgrades. The highest score is the record.
-- `neon_jackpot.py` is a three-reel arcade slot game using fictional credits
+- `neon_jackpot.py` is a three-reel arcade slot game using the global fictional
+  Deck Sparks wallet
   only, with no payment, real-money stake or cash-out path. A spin chooses all
   unheld outcomes before animation begins; pressing a moving reel only brings
   its predetermined stop time forward. Up to two reels may be held for exactly
@@ -1557,9 +1613,11 @@ Start, difficulty, sound, record and Back. Their rules differ:
   spin may grant one one-shot nudge that advances the chosen reel one strip
   position and settles once more. The Info control cycles `PAYTABLE_HINTS`, the
   declared 3-match, two-cherry, bolt and jackpot rules, rather than hiding the
-  payout model. Easy/Normal/Hard start with 120/100/80
-  credits, use 35%/25%/16% nudge chances and 2.25/1.95/1.72-second base spins;
-  Hard doubles rewards. The highest bankroll is the record.
+  payout model. Easy/Normal/Hard use 35%/25%/16% nudge chances and
+  2.25/1.95/1.72-second base spins. Payout multipliers stay equal: once the
+  wallet buys other games, Hard doubling every reward would make every other
+  difficulty an irrational economy choice. The wallet and growing progressive
+  jackpot persist across sessions. The highest bankroll is the record.
 
   A paid spin first exposes a bounded `WAGER_SECONDS` presentation phase: the
   bet and jackpot accounting is already committed, but reel motion and its
@@ -1690,7 +1748,10 @@ Minesweeper persists best times, Tic-Tac-Toe persists cumulative player wins,
 Colour Mastermind persists best attempt counts and Neon Relay persists high
 scores through `relay_difficulty`, `relay_sound_enabled`, `relay_volume` and
 `relay_high_scores`; Neon Jackpot uses `slot_difficulty`, `slot_sound_enabled`,
-`slot_volume` and `slot_high_scores` for its highest bankrolls. `game.settings`
+`slot_volume` and `slot_high_scores` for its highest bankrolls. Its nested
+`ArcadeSettings` stores the shared wallet/progressive jackpot, permanent
+unlocks, completed challenge IDs, refill eligibility and alert switches.
+`game.settings`
 asks the GTK
 thread to save only when the active game's choice or record actually changes.
 Import and backup restore replace `Config.games` as an object, so
@@ -1748,15 +1809,17 @@ publishes the icon the moment one appears. `RegisterStatusNotifierItem` is calle
 **asynchronously**; it runs on the GTK main thread, so a synchronous call would
 freeze the window whenever the panel is slow. Until the reply arrives the icon
 counts as unregistered, which is the safe direction. The menu is **Open**, a
-**Profile** submenu of radio entries, a **Games** submenu and **Quit**. The Games
-submenu lists every entry in `games/catalog.py` alphabetically by its displayed
-name: Circuit Breaker, Colour Mastermind, Memory Match, Minesweeper, Mole Smash,
+**Profile** submenu of radio entries, a **Games** submenu and **Quit**. Games
+starts with **Arcade — N Sparks**, then lists every entry in `games/catalog.py`
+alphabetically with its run price, unlock price or Neon Jackpot's Earn Sparks
+role: Circuit Breaker, Colour Mastermind, Memory Match, Minesweeper, Mole Smash,
 Neon Jackpot, Neon Relay, Pulse Memory and Tic-Tac-Toe.
-While a game is active, Profile is disabled and that submenu becomes **Stop [game
-name]**; `ItemIsMenu` is true, so a plain click opens it. `menu_items()` and
+While a game is active, Profile is disabled and that submenu retains the Arcade
+balance above **Stop [game name]**; `ItemIsMenu` is true, so a plain click opens
+it. `menu_items()` and
 `build_layout()` are pure functions, which is what the tests exercise. Profile
 entry IDs start at `PROFILE_ID_BASE` so they never collide with the fixed ones.
-`app.py` subscribes to `profile.changed` and `game.state` and calls `refresh()`,
+`app.py` subscribes to `profile.changed`, `game.state` and `arcade.state` and calls `refresh()`,
 which bumps the revision and emits `LayoutUpdated`; those events cover adding,
 renaming, deleting and switching a profile as well as both game-session edges.
 
@@ -3306,11 +3369,13 @@ plain string, because nothing about it is ever renewed;
 export on purpose so a configuration moved to another computer in the same
 house still points at the right box.
 
-The profiles menu exports `.lsdconfig` ZIP format v4 with the full JSON
+The profiles menu exports `.lsdconfig` ZIP format v5 with the full JSON
 configuration, including screen-saver and clean-exit display settings, available
 custom key icons, the selected custom exit image and supported files referenced
 by `sys.audio` or the `sound` parameter of `sys.timer`; identical audio content
-is deduplicated even across both actions. Audio is limited to 200 MiB per file
+is deduplicated even across both actions. Version 5 also preserves Arcade
+Sparks, permanent unlocks, completed challenges and refill state; version 4 is
+still accepted. Audio is limited to 200 MiB per file
 and 500 MiB total, while the exit image is limited to 50 MiB. Built-in `mdi:`
 icons stay as references, and OBS passwords and provider API keys are never
 exported. `close_action` and `editor_width` travel with the configuration like
@@ -3320,7 +3385,7 @@ screen is harmless — but the autostart entry never does: it stays local to eac
 computer. Missing, unreadable, unsupported or oversized portable files remain
 local references and produce an export warning.
 
-Import accepts every version in `SUPPORTED_EXPORT_VERSIONS` (v1 to v4),
+Import accepts every version in `SUPPORTED_EXPORT_VERSIONS` (v1 to v5),
 validates archive member paths and size
 limits, restores bundled icons below `CONFIG_DIR/imported-icons`, audio below
 `CONFIG_DIR/imported-audio` and the exit image below
@@ -3497,8 +3562,9 @@ ignored and you will chase a ghost.
    waits must observe their `ActionContext`; canceled queued replacements must
    exit without executing so rapid presses collapse to the latest invocation.
 
-10. **Portable assets must stay bounded and path-safe.** Keep `.lsdconfig` v1-v3
-   import compatibility while exporting v4, which preserves folder subtrees.
+10. **Portable assets must stay bounded and path-safe.** Keep `.lsdconfig` v1-v4
+   import compatibility while exporting v5, which preserves folder subtrees and
+   Arcade progress.
    Bundle only supported `sys.audio` files and `sys.timer` `sound` parameters,
    deduplicate audio content across both actions and restore it only below
    `CONFIG_DIR/imported-audio`. Bundle the supported BMP/JPEG/PNG/WebP custom
@@ -3790,7 +3856,7 @@ ignored and you will chase a ghost.
    by the reported ticks and spends 40 charge on immediate stasis for a dial or
    strip press. Neon Jackpot must refuse layouts below eight display keys; keep
    its 4x2/5x3/8x4 reel/control layouts, predetermined outcomes despite braking,
-   two one-spin holds, one-shot nudge, fictional credits/bets/jackpot, bolt free
+   two one-spin holds, one-shot nudge, fictional Sparks/bets/progressive jackpot, bolt free
    spins/multiplier and Plus reel controls. Preserve its committed Bet-to-Jackpot
    wager phase, outcome-neutral third-reel anticipation, three distinct impact
    windows, symbol-tier celebrations and four-act jackpot sequence. It must never
@@ -3802,6 +3868,17 @@ ignored and you will chase a ghost.
    persist records per geometry, game and difficulty, and stop the game worker
    before HID shutdown. Exit, disconnect and failure must restore the configured
    page without resurrecting a delayed report overlay.
+
+   Keep `ArcadeEconomy` as the one wallet authority: 250 starting Sparks, the
+   three starter unlocks, catalogue-defined permanent unlock/run costs, no Free
+   Play switch, and a 100-Spark rescue only when both zero balance and 24-hour
+   eligibility are true. UNLOCK needs confirmation; EARN SPARKS must release the
+   current session before requesting Neon Jackpot. Persist/export wallet,
+   progressive pot, unlocks, challenges, refill time and alert switches. Defer
+   refill sound/visuals during games and OBS output. Challenges are stable,
+   one-time IDs: scan durable configuration retroactively, but reward service
+   operations only from success events and never reward repetition or risky
+   actions.
 
 29. **Automatic Twitch categories may observe, but never guess.** Keep process
    detection local, same-user and AppID-based, and accept only AppIDs that also

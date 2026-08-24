@@ -28,7 +28,9 @@ native and open-source control surface for Linux.
 and using an Elgato Stream Deck on Linux. It offers deep OBS Studio integration,
 live key feedback, Twitch and Home Assistant controls, per-application audio,
 portable profiles, animated screen savers and games that run directly on the
-deck.
+deck. Its local Arcade uses fictional Deck Sparks to connect Neon Jackpot,
+permanent game unlocks and one-time feature challenges, with no purchases,
+monetary value or cash-out.
 
 **Suggested credit:** LinuxStreamDeck by JavocSoft —
 <https://javocsoft.github.io/linuxstreamdeck>

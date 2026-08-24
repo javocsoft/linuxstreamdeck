@@ -12,6 +12,7 @@ from pathlib import Path
 RATE = 44_100
 ROOT = Path(__file__).resolve().parents[1]
 SOUND_ROOT = ROOT / "linuxstreamdeck" / "assets" / "games"
+ARCADE_ROOT = ROOT / "linuxstreamdeck" / "assets" / "arcade"
 
 
 def tone(
@@ -126,6 +127,20 @@ def write(game_id: str, name: str, samples: list[float]) -> None:
     directory = SOUND_ROOT / game_id
     directory.mkdir(parents=True, exist_ok=True)
     with wave.open(str(directory / name), "wb") as target:
+        target.setnchannels(1)
+        target.setsampwidth(2)
+        target.setframerate(RATE)
+        target.writeframes(
+            b"".join(
+                struct.pack("<h", round(max(-1.0, min(1.0, sample)) * 32767))
+                for sample in samples
+            )
+        )
+
+
+def write_arcade(name: str, samples: list[float]) -> None:
+    ARCADE_ROOT.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(ARCADE_ROOT / name), "wb") as target:
         target.setnchannels(1)
         target.setsampwidth(2)
         target.setframerate(RATE)
@@ -356,6 +371,39 @@ def main() -> None:
             glide(0.20, 196.0, 98.0, 0.19),
             gap=0.025,
         ),
+        "arcade-refill.wav": join(
+            tone(0.07, (523.0, 1046.0), volume=0.19),
+            tone(0.07, (659.0, 1318.0), volume=0.21),
+            tone(0.07, (784.0, 1568.0), volume=0.22),
+            tone(0.16, (988.0, 1480.0, 1976.0), volume=0.24),
+            coin_payout(7, seed=811, pace=0.072),
+            gap=0.018,
+        ),
+        # A small lock-latch followed by a restrained rising question. It asks
+        # for confirmation without sounding like the unlock already happened.
+        "arcade-unlock-prompt.wav": join(
+            tone(
+                0.045,
+                (150.0, 225.0),
+                volume=0.20,
+                noise=0.10,
+                fall=1.8,
+                seed=821,
+            ),
+            tone(0.065, (440.0, 660.0), volume=0.15, fall=1.0),
+            tone(0.095, (587.0, 880.0), volume=0.17, fall=0.9),
+            gap=0.018,
+        ),
+        # A clearly resolved achievement cadence, deliberately brighter and
+        # longer than the prompt so the two stages cannot be confused.
+        "arcade-unlock-success.wav": join(
+            tone(0.075, (523.0, 1046.0), volume=0.19),
+            tone(0.075, (659.0, 1318.0), volume=0.21),
+            tone(0.085, (784.0, 1568.0), volume=0.23),
+            tone(0.23, (1046.0, 1568.0, 2093.0), volume=0.25, fall=0.62),
+            coin_payout(3, seed=831, pace=0.082),
+            gap=0.018,
+        ),
     }
     for index, frequency in enumerate((330.0, 392.0, 494.0, 587.0, 698.0, 880.0)):
         effects[f"pulse-{index}.wav"] = tone(
@@ -470,6 +518,13 @@ def main() -> None:
         )
         for filename, source in sources:
             write(game_id, filename, effects[source])
+    write_arcade("refill.wav", effects["arcade-refill.wav"])
+    write_arcade(
+        "unlock-prompt.wav", effects["arcade-unlock-prompt.wav"]
+    )
+    write_arcade(
+        "unlock-success.wav", effects["arcade-unlock-success.wav"]
+    )
 
 
 if __name__ == "__main__":

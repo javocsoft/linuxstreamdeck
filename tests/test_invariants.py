@@ -400,6 +400,9 @@ class ShutdownOrderTests(unittest.TestCase):
             controller=SimpleNamespace(
                 shutdown=lambda: calls.append("controller")
             ),
+            arcade_sound=SimpleNamespace(
+                shutdown=lambda: calls.append("arcade-sound")
+            ),
             twitch_categories=SimpleNamespace(
                 stop=lambda: calls.append("twitch-categories")
             ),
@@ -419,7 +422,8 @@ class ShutdownOrderTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                "tray", "controller", "twitch-categories", "deck", "obs",
+                "tray", "controller", "arcade-sound", "twitch-categories",
+                "deck", "obs",
                 "events", "twitch",
             ],
         )
@@ -446,7 +450,8 @@ class ShutdownOrderTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                "controller", "twitch-categories", "deck", "obs", "events",
+                "controller", "arcade-sound", "twitch-categories", "deck",
+                "obs", "events",
                 "twitch",
             ],
         )

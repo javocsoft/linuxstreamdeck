@@ -1,0 +1,3 @@
+The WAV file in this directory is an original LinuxStreamDeck asset generated
+by tools/generate_game_sounds.py. It is distributed under the same
+GPL-3.0-or-later terms as LinuxStreamDeck.

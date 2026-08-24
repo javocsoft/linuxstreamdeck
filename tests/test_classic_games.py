@@ -8,7 +8,7 @@ from collections import deque
 
 from PIL import Image, ImageChops
 
-from linuxstreamdeck.core.config import Config, GameSettings
+from linuxstreamdeck.core.config import ArcadeSettings, Config, GameSettings
 from linuxstreamdeck.core.events import EventBus
 from linuxstreamdeck.games.audio import ASSET_ROOT, CUE_FILES
 from linuxstreamdeck.games.circuit_breaker import CircuitBreakerEngine
@@ -415,7 +415,19 @@ class ClassicGameManagerTests(unittest.TestCase):
     def test_manager_routes_a_cue_through_the_active_games_asset_set(self) -> None:
         sound = _FakeSound()
         manager = GameManager(
-            EventBus(), _FakeDeck(), GameSettings(), lambda: None,
+            EventBus(),
+            _FakeDeck(),
+            GameSettings(
+                arcade=ArcadeSettings(
+                    unlocked_games=[
+                        "circuit_breaker",
+                        "mole_smash",
+                        "neon_jackpot",
+                        "pulse_memory",
+                    ]
+                )
+            ),
+            lambda: None,
             sound_player=sound,
         )
         try:

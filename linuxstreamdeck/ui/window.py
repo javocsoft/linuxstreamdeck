@@ -84,6 +84,12 @@ _CSS = b"""
     border-color: alpha(@success_color, 0.35);
     background-color: alpha(@success_color, 0.06);
 }
+.arcade-challenge-complete {
+    background-color: alpha(@success_color, 0.12);
+}
+.arcade-challenge-complete:hover {
+    background-color: alpha(@success_color, 0.17);
+}
 /* Keyboard focus has to stay distinguishable from selection: arrows move the
    focus, and only activating the key selects it. */
 .deck-key:focus-visible {
@@ -240,6 +246,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._updating_profiles = False
         self._selected_container = None
         self._unsaved_dialog: Adw.MessageDialog | None = None
+        self._arcade_dialog: Adw.Window | None = None
         self._allow_close = False
         self._clipboard = None            # copied KeyConfig (for pasting)
         # (folder path, key index) of the key being dragged. The path is part
@@ -306,6 +313,7 @@ class MainWindow(Adw.ApplicationWindow):
         find_menu.append("Find a key…", "win.key-find")
         profile_menu.append_section(None, find_menu)
         service_menu = Gio.Menu()
+        service_menu.append("Arcade…", "win.arcade-settings")
         service_menu.append("Twitch account…", "win.twitch-account")
         service_menu.append("Home Assistant…", "win.home-assistant")
         profile_menu.append_section(None, service_menu)
@@ -902,6 +910,7 @@ class MainWindow(Adw.ApplicationWindow):
                          ("config-import", self._import_configuration),
                          ("config-backups", self._open_backups),
                          ("app-log", self._open_log_file),
+                         ("arcade-settings", self.open_arcade_settings),
                          ("twitch-account", self._open_twitch_settings),
                          ("home-assistant", self._open_home_assistant_settings),
                          ("app-preferences", self._open_preferences)):
@@ -1079,6 +1088,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._flash_status(
                 f"Configuration exported to {destination.name}"
             )
+        self.app.bus.emit("config.exported", path=str(destination))
 
     def _import_configuration(self) -> None:
         chooser = Gtk.FileDialog(title="Import configuration")
@@ -2190,6 +2200,23 @@ class MainWindow(Adw.ApplicationWindow):
 
         PreferencesDialog(self, self.app).present()
 
+    def open_arcade_settings(self) -> None:
+        from .arcade_settings import ArcadeSettingsDialog
+
+        if self._arcade_dialog is not None:
+            self._arcade_dialog.present()
+            return
+        self._arcade_dialog = ArcadeSettingsDialog(
+            self,
+            self.app,
+            on_close=self._arcade_dialog_closed,
+        )
+        self._arcade_dialog.present()
+
+    def _arcade_dialog_closed(self, dialog) -> None:
+        if self._arcade_dialog is dialog:
+            self._arcade_dialog = None
+
     def _on_preflight_report(self, _topic: str, data: dict) -> None:
         """Show the full report when a pre-flight key was pressed.
 
@@ -2251,6 +2278,7 @@ class MainWindow(Adw.ApplicationWindow):
             return
         # Nothing preceded these keys, so there is nothing to take back to.
         self.app.controller.forget_undo()
+        self.app.bus.emit("configuration.changed")
         self.app.controller.refresh()
         self._flash_status(
             f"Added {added} keys to get started; select one to change it"

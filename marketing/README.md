@@ -17,7 +17,10 @@ provide.
   web, desktop, mixer and soundboard capabilities.
 - `04-built-in-games.png` renders deterministic gameplay states through all
   nine game engines and their normal render dispatcher, including Neon
-  Jackpot's original transparent symbol sprites.
+  Jackpot's original transparent symbol sprites. The shipped Arcade ties them
+  together with fictional Deck Sparks, permanent unlocks, per-run costs,
+  one-time feature challenges and a zero-balance daily rescue; it has no
+  purchases or cash-out.
 - `05-animated-screensavers.png` renders eight of the eleven installed animated
   screen savers through the full-deck screen-saver renderer.
 - `06-adaptive-device-layouts.png` uses configured-key rendering for the Mini,

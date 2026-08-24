@@ -24,6 +24,13 @@ log = logging.getLogger(__name__)
 #   obs.state         what:str                  — any OBS state change
 #   game.state        active:bool, game:str, name:str, phase:str, hint:str
 #   game.settings                                    — preferences/record changed
+#   game.request      game:str                        — switch games after release
+#   game.completed    game, difficulty, won, record   — one paid run ended
+#   arcade.state      balance, jackpot, unlocked, …   — wallet snapshot
+#   arcade.refill     amount, balance, sound, visual  — 24-hour rescue granted
+#   arcade.challenge  id, title, reward, balance      — one-time reward granted
+#   configuration.changed                             — rescan durable challenges
+#   action.succeeded  action:str                      — one action returned cleanly
 #   twitch.auto_category enabled, paused, status, …  — detector/policy snapshot
 #   page.changed      index:int, name:str
 #   ui.key_image      index:int, png:bytes      — rendered image for the UI

@@ -28,6 +28,7 @@ Read `linuxstreamdeck/device/renderer.py`,
 `linuxstreamdeck/device/exit_display.py`,
 `linuxstreamdeck/games/render.py`,
 `linuxstreamdeck/games/rendering.py`,
+`linuxstreamdeck/games/arcade_render.py`,
 `linuxstreamdeck/games/circuit_render.py`,
 `linuxstreamdeck/games/pulse_render.py`,
 `linuxstreamdeck/games/memory_render.py`,
@@ -175,6 +176,9 @@ offscreen:
   legible, the payline is unambiguous, the 4x2 compact cabinet and 5x3/8x4
   three-symbol reel windows keep distinct controls, and braking never changes
   the engine's predetermined outcome.
+- Shared Arcade access: locked, unlock-confirmation and insufficient-funds
+  screens, plus the paid START/AGAIN override. Prices, balances, UNLOCK, EARN
+  SPARKS and Back must remain legible without colliding controls.
 
 Cover Mini 3x2, Neo 4x2, Original 5x3 and XL 8x4, and separately verify every
 Stream Deck + 800x100 touchscreen HUD. Every layout must expose unique lobby

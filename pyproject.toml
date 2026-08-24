@@ -26,6 +26,7 @@ include = ["linuxstreamdeck*"]
 linuxstreamdeck = [
     "assets/icons/*.ttf", "assets/icons/*.json", "assets/icons/LICENSE*",
     "assets/fonts/*.ttf", "assets/fonts/LICENSE*",
+    "assets/arcade/*.wav", "assets/arcade/LICENSE*",
     "assets/games/mole_smash/*.png", "assets/games/mole_smash/*.wav",
     "assets/games/mole_smash/LICENSE*",
     "assets/games/circuit_breaker/*.wav", "assets/games/circuit_breaker/LICENSE*",

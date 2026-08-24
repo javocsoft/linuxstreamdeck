@@ -278,6 +278,8 @@ class DeckController:
         twitch=None,
         home_assistant=None,
         twitch_categories=None,
+        arcade_economy=None,
+        arcade_sound=None,
     ) -> None:
         self.config = config
         self.bus = bus
@@ -367,6 +369,8 @@ class DeckController:
             deck,
             config.games,
             restore=self._restore_after_game,
+            economy=arcade_economy,
+            arcade_sound=arcade_sound,
         )
         self._busy_thread = threading.Thread(
             target=self._busy_loop,
@@ -889,6 +893,7 @@ class DeckController:
             index=self.current_page,
             name=self.page.name,
         )
+        self.bus.emit("configuration.changed")
         self.refresh()
 
     # ---------- key editing (move / copy / paste / clear) ----------
@@ -1122,6 +1127,7 @@ class DeckController:
         self._forget_failure(key)
         if drop_folder_state:
             self._discard_folder_state(index)
+        self.bus.emit("configuration.changed")
 
     def _discard_folder_state(
         self, index: int, path: tuple[int, ...] | None = None
@@ -1534,6 +1540,7 @@ class DeckController:
         try:
             action.execute(run_ctx, params)
             log.debug("Ran %s immediately (key %d)", action.id, index)
+            self.bus.emit("action.succeeded", action=action.id)
         except Exception as error:
             log.exception("Error running %s", action.id)
             self.bus.emit(
@@ -1575,6 +1582,7 @@ class DeckController:
                 try:
                     action.execute(run_ctx, dict(step.params))
                     log.debug("Ran %s (key %d)", action.id, index)
+                    self.bus.emit("action.succeeded", action=action.id)
                 except Exception as e:
                     log.exception("Error running %s", action.id)
                     text = f"Error in «{action.name}»: {e}"
@@ -2017,6 +2025,10 @@ class DeckController:
         except RuntimeError:
             self._flashing.clear()
             log.debug("Deck flash submitted after shutdown")
+
+    def show_arcade_flash(self, word: str = "SPARKS") -> None:
+        """A restrained gold whole-deck pulse for a deferred Arcade award."""
+        self._start_flash("#9f7414", word)
 
     def _flash_deck(self, color: str, word: str = "") -> None:
         """Pulse the whole deck between one colour and black, then put it back.

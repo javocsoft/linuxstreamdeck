@@ -102,7 +102,14 @@ def catalogue() -> dict:
         "version": VERSION,
         "actions": actions,
         "games": [
-            {"id": game.id, "name": game.name, "hint": game.hint}
+            {
+                "id": game.id,
+                "name": game.name,
+                "hint": game.hint,
+                "play_cost": game.play_cost,
+                "unlock_cost": game.unlock_cost,
+                "starter_unlocked": game.starter_unlocked,
+            }
             for game in GAMES
         ],
     }

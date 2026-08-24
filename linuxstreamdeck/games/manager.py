@@ -9,8 +9,10 @@ from collections.abc import Callable
 
 from ..core.config import GameSettings
 from .audio import GameSoundPlayer
+from .arcade_render import paid_start_key, render_access_keys
 from .catalog import DEFAULT_GAME_ID, game_info
-from .common import PHASE_LOBBY, EngineEvent, game_layout
+from .common import PHASE_LOBBY, PHASE_RESULTS, EngineEvent, game_layout
+from .economy import ArcadeEconomy
 from .circuit_breaker import CircuitBreakerEngine
 from .memory_match import MemoryMatchEngine
 from .mastermind import MastermindEngine
@@ -109,6 +111,8 @@ class GameManager:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         sound_player: GameSoundPlayer | None = None,
+        economy: ArcadeEconomy | None = None,
+        arcade_sound: Callable[[str], None] | None = None,
     ) -> None:
         self.bus = bus
         self.deck = deck
@@ -128,11 +132,19 @@ class GameManager:
         self._last_png: dict[int, bytes] = {}
         self._last_touch_png = b""
         self._announced_phase = ""
+        self.economy = economy or ArcadeEconomy(settings.arcade, bus)
+        self.economy.initialize()
+        self._gate_mode = ""
+        self._unlock_confirming = False
+        self._next_game_id = ""
+        self._run_record = False
         # Lazily created on the first session. Most controller tests and users
         # who never open Games should not pay for two idle audio workers.
         self._sound = sound_player
+        self._arcade_sound = arcade_sound or (lambda _cue: None)
         bus.subscribe("deck.disconnected", self._on_deck_disconnected)
         bus.subscribe("deck.connected", self._on_deck_connected)
+        bus.subscribe("arcade.state", self._on_arcade_state)
 
     @property
     def active(self) -> bool:
@@ -141,6 +153,8 @@ class GameManager:
     @property
     def phase(self) -> str:
         with self._lock:
+            if self._gate_mode:
+                return self._gate_mode
             return self._engine.phase if self._engine is not None else ""
 
     @property
@@ -183,13 +197,18 @@ class GameManager:
             difficulty = getattr(self.settings, difficulty_field)
             score_key = f"{layout.score_id}:{difficulty}"
             scores = getattr(self.settings, scores_field)
-            self._engine = engine_type(
-                layout,
-                difficulty=difficulty,
-                sound_enabled=getattr(self.settings, sound_field),
-                high_score=scores.get(score_key, 0),
-                now=self._monotonic(),
-            )
+            engine_kwargs = {
+                "difficulty": difficulty,
+                "sound_enabled": getattr(self.settings, sound_field),
+                "high_score": scores.get(score_key, 0),
+                "now": self._monotonic(),
+            }
+            if info.id == "neon_jackpot":
+                engine_kwargs.update(
+                    credits=self.economy.balance,
+                    jackpot=self.economy.jackpot,
+                )
+            self._engine = engine_type(layout, **engine_kwargs)
             self._game_id = info.id
             self._game_name = info.name
             self._stop.clear()
@@ -197,6 +216,12 @@ class GameManager:
             self._last_png.clear()
             self._last_touch_png = b""
             self._announced_phase = PHASE_LOBBY
+            self._gate_mode = (
+                "" if self.economy.is_unlocked(info.id) else "locked"
+            )
+            self._unlock_confirming = False
+            self._next_game_id = ""
+            self._run_record = False
             self._active.set()
             self._suppress_saver(True)
             stop_saver = getattr(self.deck, "stop_screensaver", None)
@@ -208,7 +233,7 @@ class GameManager:
                 name=f"game-{info.id}",
             )
             self._thread.start()
-        self._emit_state(True, PHASE_LOBBY)
+        self._emit_state(True, self._gate_mode or PHASE_LOBBY)
         return True
 
     def stop(self) -> bool:
@@ -221,6 +246,7 @@ class GameManager:
         """Follow a configuration object replaced by import or backup restore."""
         with self._lock:
             self.settings = settings
+            self.economy.adopt(settings.arcade)
 
     def handle_key(self, index: int, pressed: bool) -> bool:
         """Consume both edges of every press that began inside the game."""
@@ -285,8 +311,87 @@ class GameManager:
         engine = self._engine
         if engine is None:
             return
+        if self._gate_mode:
+            self._press_gate_locked(index)
+            return
+        info = game_info(self._game_id)
+        if (
+            info is not None
+            and info.play_cost
+            and engine.phase in (PHASE_LOBBY, PHASE_RESULTS)
+            and index == self._run_start_key(engine)
+        ):
+            if not self.economy.spend(info.play_cost, f"play:{info.id}"):
+                self._gate_mode = "funds"
+                self._unlock_confirming = False
+                self._last_png.clear()
+                self.bus.emit(
+                    "status",
+                    text=(
+                        f"{info.name} costs {info.play_cost} Sparks; "
+                        f"you have {self.economy.balance}"
+                    ),
+                )
+                self._emit_state(True, "funds")
+                return
+            self._run_record = False
         events = engine.press(index, self._monotonic())
         self._handle_events_locked(events)
+
+    def _press_gate_locked(self, index: int) -> None:
+        engine = self._engine
+        info = game_info(self._game_id)
+        if engine is None or info is None:
+            return
+        layout = engine.layout
+        if index == layout.exit_key:
+            if self._gate_mode == "funds" and self.economy.is_unlocked(info.id):
+                self._gate_mode = ""
+                self._last_png.clear()
+                self._emit_state(True, engine.phase)
+            else:
+                self._stop.set()
+            return
+        if index == layout.difficulty_key or (
+            self._gate_mode == "funds" and index == layout.start_key
+        ):
+            self._next_game_id = "neon_jackpot"
+            self._stop.set()
+            return
+        if self._gate_mode != "locked" or index != layout.start_key:
+            return
+        if self.economy.balance < info.unlock_cost:
+            self._gate_mode = "funds"
+            self._unlock_confirming = False
+            self._last_png.clear()
+            self.bus.emit(
+                "status",
+                text=(
+                    f"Unlocking {info.name} needs {info.unlock_cost} Sparks; "
+                    f"you have {self.economy.balance}"
+                ),
+            )
+            self._emit_state(True, "funds")
+            return
+        if not self._unlock_confirming:
+            self._unlock_confirming = True
+            self._last_png.clear()
+            self._play_arcade_sound("unlock_prompt")
+            self.bus.emit(
+                "status",
+                text=f"Press UNLOCK again to spend {info.unlock_cost} Sparks",
+            )
+            return
+        if self.economy.unlock(info.id):
+            self._gate_mode = ""
+            self._unlock_confirming = False
+            self._last_png.clear()
+            self._play_arcade_sound("unlock_success")
+            self.bus.emit(
+                "status",
+                text=f"{info.name} unlocked permanently",
+            )
+            self._emit_state(True, engine.phase)
 
     def _loop(self) -> None:
         try:
@@ -341,6 +446,17 @@ class GameManager:
                 scores = getattr(self.settings, scores_field)
                 scores[engine.score_key] = engine.high_score
                 persist = True
+                self._run_record = True
+            if event.sparks_delta or event.jackpot_value is not None:
+                self.economy.apply_jackpot(
+                    event.sparks_delta, event.jackpot_value
+                )
+                # The engine has already applied the same delta. Re-syncing
+                # makes the persisted wallet authoritative if a rescue or
+                # challenge arrived between two spins.
+                if self._game_id == "neon_jackpot":
+                    engine.credits = self.economy.balance
+                    engine.jackpot = self.economy.jackpot
             if event.cue and engine.sound_enabled:
                 if self._sound is not None:
                     self._sound.play(
@@ -351,11 +467,47 @@ class GameManager:
         if persist:
             self.bus.emit("game.settings")
         if engine.phase != self._announced_phase:
+            if engine.phase == PHASE_RESULTS:
+                self.bus.emit(
+                    "game.completed",
+                    game=self._game_id,
+                    difficulty=engine.difficulty,
+                    won=self._completed_as_win(engine),
+                    record=self._run_record,
+                )
             self._announced_phase = engine.phase
             self._emit_state(True, engine.phase)
 
     def _paint(self, snapshot) -> None:
-        images = render_keys(snapshot, tuple(self.deck.image_size))
+        size = tuple(self.deck.image_size)
+        with self._lock:
+            gate_mode = self._gate_mode
+            confirming = self._unlock_confirming
+            info = game_info(self._game_id)
+        if gate_mode and info is not None:
+            images = render_access_keys(
+                snapshot.layout,
+                size,
+                name=info.name,
+                balance=self.economy.balance,
+                cost=info.unlock_cost,
+                mode=gate_mode,
+                confirming=confirming,
+            )
+        else:
+            images = list(render_keys(snapshot, size))
+            if (
+                info is not None
+                and info.play_cost
+                and snapshot.phase in (PHASE_LOBBY, PHASE_RESULTS)
+            ):
+                start_key = self._run_start_key(self._engine)
+                images[start_key] = paid_start_key(
+                    size,
+                    again=snapshot.phase == PHASE_RESULTS,
+                    cost=info.play_cost,
+                    balance=self.economy.balance,
+                )
         for index in frame_write_order(snapshot):
             image = images[index]
             png = to_png_bytes(image)
@@ -378,6 +530,7 @@ class GameManager:
             self._finishing = True
             sound = self._sound
             name = self._game_name or "The game"
+            next_game_id = self._next_game_id
         if sound is not None:
             sound.cancel()
         self._suppress_saver(False)
@@ -405,8 +558,13 @@ class GameManager:
             finally:
                 self._game_id = ""
                 self._game_name = ""
+                self._gate_mode = ""
+                self._unlock_confirming = False
+                self._next_game_id = ""
                 self._thread = None
                 self._finishing = False
+        if next_game_id and not self._shutdown.is_set():
+            self.bus.emit("game.request", game=next_game_id)
 
     def _suppress_saver(self, suppressed: bool) -> None:
         setter = getattr(self.deck, "set_screensaver_suppressed", None)
@@ -433,6 +591,14 @@ class GameManager:
     def _sound_error(self, text: str) -> None:
         self.bus.emit("status", text=text)
 
+    def _play_arcade_sound(self, cue: str) -> None:
+        try:
+            self._arcade_sound(str(cue))
+        except Exception:
+            # A missing audio backend must never prevent a confirmed purchase
+            # from completing or leave the access screen half transitioned.
+            log.warning("Could not queue the Arcade %s sound", cue, exc_info=True)
+
     def _on_deck_disconnected(self, _topic, _data) -> None:
         name = self.game_name or "The game"
         if self.stop():
@@ -450,3 +616,36 @@ class GameManager:
                 "status",
                 text=f"{name} ended because the deck layout changed",
             )
+
+    def _on_arcade_state(self, _topic, _data) -> None:
+        """Keep a running Jackpot view aligned with external wallet awards."""
+        with self._lock:
+            if not self._active.is_set() or self._engine is None:
+                return
+            self._last_png.clear()
+            if self._game_id == "neon_jackpot":
+                self._engine.credits = self.economy.balance
+                self._engine.jackpot = self.economy.jackpot
+
+    def _completed_as_win(self, engine) -> bool:
+        if self._game_id in {"circuit_breaker", "memory_match"}:
+            return True
+        if self._game_id in {"minesweeper", "mastermind"}:
+            return bool(getattr(engine, "won", False))
+        if self._game_id == "tic_tac_toe":
+            return getattr(engine, "winner", "") == "X"
+        if self._game_id in {"mole_smash", "pulse_memory", "neon_relay"}:
+            return int(getattr(engine, "score", 0)) > 0
+        return False
+
+    def _run_start_key(self, engine) -> int:
+        """The key that starts the next paid run in this exact phase."""
+        if engine is None or engine.phase != PHASE_RESULTS:
+            return engine.layout.start_key if engine is not None else 0
+        if self._game_id == "minesweeper":
+            return int(engine._mode_key)
+        if self._game_id == "tic_tac_toe":
+            return int(engine._result_control_keys()[0])
+        if self._game_id == "mastermind":
+            return int(engine._submit_key)
+        return engine.layout.start_key

@@ -54,6 +54,8 @@ TIC_TAC_TOE_ID = 13
 MASTERMIND_ID = 14
 NEON_RELAY_ID = 15
 NEON_JACKPOT_ID = 16
+ARCADE_SETTINGS_ID = 17
+SEPARATOR_BEFORE_GAMES_ID = 18
 PROFILE_ID_BASE = 100
 
 _GAME_IDS = {
@@ -303,6 +305,8 @@ def menu_items(
     current_profile: int,
     game_active: bool = False,
     game_name: str = "Mole Smash",
+    arcade_balance: int = 250,
+    unlocked_games: tuple[str, ...] = (),
 ) -> list[dict]:
     """Flat description of the menu, used to build the layout and for tests."""
     items: list[dict] = [
@@ -326,14 +330,33 @@ def menu_items(
             "id": GAMES_ID,
             "label": "Games",
             "children": (
-                [{"id": STOP_GAME_ID, "label": f"Stop {game_name or 'game'}"}]
+                [
+                    {
+                        "id": ARCADE_SETTINGS_ID,
+                        "label": f"Arcade — {int(arcade_balance)} Sparks",
+                    },
+                    {"id": SEPARATOR_BEFORE_GAMES_ID, "separator": True},
+                    {"id": STOP_GAME_ID, "label": f"Stop {game_name or 'game'}"},
+                ]
                 if game_active
                 else [
-                    {"id": item_id, "label": GAME_BY_ID[game_id].name}
-                    for item_id, game_id in sorted(
-                        _GAME_IDS.items(),
-                        key=lambda item: GAME_BY_ID[item[1]].name.casefold(),
-                    )
+                    {
+                        "id": ARCADE_SETTINGS_ID,
+                        "label": f"Arcade — {int(arcade_balance)} Sparks",
+                    },
+                    {"id": SEPARATOR_BEFORE_GAMES_ID, "separator": True},
+                    *[
+                        {
+                            "id": item_id,
+                            "label": _game_menu_label(
+                                game_id, set(unlocked_games)
+                            ),
+                        }
+                        for item_id, game_id in sorted(
+                            _GAME_IDS.items(),
+                            key=lambda item: GAME_BY_ID[item[1]].name.casefold(),
+                        )
+                    ],
                 ]
             ),
         },
@@ -341,6 +364,16 @@ def menu_items(
         {"id": QUIT_ID, "label": "Quit"},
     ]
     return items
+
+
+def _game_menu_label(game_id: str, unlocked: set[str]) -> str:
+    info = GAME_BY_ID[game_id]
+    available = info.starter_unlocked or game_id in unlocked
+    if not available:
+        return f"{info.name} — Unlock {info.unlock_cost} Sparks"
+    if not info.play_cost:
+        return f"{info.name} — Earn Sparks"
+    return f"{info.name} — {info.play_cost} Sparks"
 
 
 def _properties(item: dict) -> dict[str, GLib.Variant]:
@@ -409,6 +442,9 @@ class TrayIcon:
         on_stop_game: Callable[[], None] | None = None,
         game_active: Callable[[], bool] | None = None,
         game_name: Callable[[], str] | None = None,
+        arcade_balance: Callable[[], int] | None = None,
+        unlocked_games: Callable[[], tuple[str, ...]] | None = None,
+        on_arcade_settings: Callable[[], None] | None = None,
     ) -> None:
         self._on_open = on_open
         self._on_quit = on_quit
@@ -418,6 +454,9 @@ class TrayIcon:
         self._on_stop_game = on_stop_game or (lambda: None)
         self._game_active = game_active or (lambda: False)
         self._game_name = game_name or (lambda: "")
+        self._arcade_balance = arcade_balance or (lambda: 250)
+        self._unlocked_games = unlocked_games or (lambda: ())
+        self._on_arcade_settings = on_arcade_settings or (lambda: None)
         self._icon_name = icon_name
         self._icon_pixmaps = _load_icon_pixmaps(icon_name)
         # Hosts are encouraged to prefer IconName when both forms exist. Keep
@@ -609,7 +648,14 @@ class TrayIcon:
             log.debug("Could not read the game state", exc_info=True)
             game_active = False
             game_name = ""
-        return menu_items(profiles, current, game_active, game_name)
+        return menu_items(
+            profiles,
+            current,
+            game_active,
+            game_name,
+            self._arcade_balance(),
+            self._unlocked_games(),
+        )
 
     def _on_menu_call(
         self, _connection, _sender, _path, _interface, method, params, invocation
@@ -673,6 +719,8 @@ class TrayIcon:
             GLib.idle_add(self._invoke, self._on_start_game, _GAME_IDS[item_id])
         elif item_id == STOP_GAME_ID:
             GLib.idle_add(self._invoke, self._on_stop_game)
+        elif item_id == ARCADE_SETTINGS_ID:
+            GLib.idle_add(self._invoke, self._on_arcade_settings)
         elif item_id >= PROFILE_ID_BASE:
             index = item_id - PROFILE_ID_BASE
             GLib.idle_add(self._invoke, self._on_select_profile, index)

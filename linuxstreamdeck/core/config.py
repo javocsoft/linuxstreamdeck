@@ -10,6 +10,7 @@ import datetime
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import tempfile
@@ -213,10 +214,12 @@ SUPPORTED_EXIT_IMAGE_EXTENSIONS = frozenset(
 )
 
 EXPORT_FORMAT = "linuxstreamdeck-configuration"
-EXPORT_VERSION = 4
-# Version 4 introduced folder keys. Older versions stay importable; older
-# applications reject a v4 bundle instead of silently dropping whole folders.
-SUPPORTED_EXPORT_VERSIONS = (1, 2, 3, EXPORT_VERSION)
+EXPORT_VERSION = 5
+# Version 4 introduced folder keys. Version 5 adds the portable Arcade wallet,
+# permanent game unlocks and one-time Spark Challenges. Older exports stay
+# importable; older applications reject a v5 bundle instead of silently
+# discarding progress that the user deliberately backed up.
+SUPPORTED_EXPORT_VERSIONS = (1, 2, 3, 4, EXPORT_VERSION)
 EXPORT_CONFIG_FILE = "config.json"
 EXPORT_MANIFEST_FILE = "manifest.json"
 # Single-key bundles reuse the archive layout and asset prefixes of a full
@@ -816,6 +819,30 @@ class ExitDisplaySettings:
 
 
 @dataclass
+class ArcadeSettings:
+    """Portable, local-only progress for the built-in Arcade.
+
+    Deck Sparks have no monetary value and are intentionally ordinary config
+    data: backups and exports should preserve them, and an open-source desktop
+    game has no reason to pretend that a local balance can be cheat-proof.
+    """
+
+    balance: int = 250
+    jackpot: int = 100
+    unlocked_games: list[str] = field(
+        default_factory=lambda: [
+            "circuit_breaker",
+            "mole_smash",
+            "neon_jackpot",
+        ]
+    )
+    completed_challenges: list[str] = field(default_factory=list)
+    next_refill_at: float = 0.0
+    refill_sound_enabled: bool = True
+    refill_visual_enabled: bool = True
+
+
+@dataclass
 class GameSettings:
     mole_difficulty: str = DEFAULT_GAME_DIFFICULTY
     mole_sound_enabled: bool = True
@@ -853,6 +880,7 @@ class GameSettings:
     slot_sound_enabled: bool = True
     slot_volume: int = DEFAULT_GAME_VOLUME
     slot_high_scores: dict[str, int] = field(default_factory=dict)
+    arcade: ArcadeSettings = field(default_factory=ArcadeSettings)
 
 
 @dataclass
@@ -1095,6 +1123,54 @@ class Config:
                     scores[key] = max(0, min(MAX_GAME_SCORE, int(raw_score)))
                 return scores
 
+            raw_arcade = raw_games.get("arcade", {})
+            if not isinstance(raw_arcade, dict):
+                raw_arcade = {}
+
+            def arcade_ids(field_name: str, defaults=()) -> list[str]:
+                values = raw_arcade.get(field_name, list(defaults))
+                if not isinstance(values, list):
+                    values = list(defaults)
+                result: list[str] = []
+                for value in values[:256]:
+                    item = str(value or "").strip()[:120]
+                    if item and item not in result:
+                        result.append(item)
+                return result
+
+            next_refill_at = float(
+                raw_arcade.get("next_refill_at", 0.0) or 0.0
+            )
+            if not math.isfinite(next_refill_at):
+                next_refill_at = 0.0
+
+            arcade = ArcadeSettings(
+                balance=max(
+                    0,
+                    min(MAX_GAME_SCORE, int(raw_arcade.get("balance", 250))),
+                ),
+                jackpot=max(
+                    100,
+                    min(MAX_GAME_SCORE, int(raw_arcade.get("jackpot", 100))),
+                ),
+                unlocked_games=arcade_ids(
+                    "unlocked_games",
+                    ("circuit_breaker", "mole_smash", "neon_jackpot"),
+                ),
+                completed_challenges=arcade_ids("completed_challenges"),
+                next_refill_at=max(0.0, next_refill_at),
+                refill_sound_enabled=(
+                    raw_arcade.get("refill_sound_enabled", True)
+                    if isinstance(raw_arcade.get("refill_sound_enabled", True), bool)
+                    else True
+                ),
+                refill_visual_enabled=(
+                    raw_arcade.get("refill_visual_enabled", True)
+                    if isinstance(raw_arcade.get("refill_visual_enabled", True), bool)
+                    else True
+                ),
+            )
+
             games = GameSettings(
                 mole_difficulty=game_difficulty("mole_difficulty"),
                 mole_sound_enabled=game_bool("mole_sound_enabled"),
@@ -1142,6 +1218,7 @@ class Config:
                 slot_sound_enabled=game_bool("slot_sound_enabled"),
                 slot_volume=game_volume("slot_volume"),
                 slot_high_scores=game_scores("slot_high_scores"),
+                arcade=arcade,
             )
             brightness = max(10, min(100, int(raw.get("brightness", 80))))
             editor_width = max(MIN_EDITOR_WIDTH, min(MAX_EDITOR_WIDTH, int(

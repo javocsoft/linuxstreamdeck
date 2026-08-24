@@ -35,6 +35,9 @@ from .core.secrets import (  # noqa: E402
 )
 from .core.starter import is_first_run  # noqa: E402
 from .device.manager import DeckManager  # noqa: E402
+from .games.arcade_audio import ArcadeSoundPlayer  # noqa: E402
+from .games.challenges import ChallengeService  # noqa: E402
+from .games.economy import ArcadeEconomy  # noqa: E402
 from .obs.client import OBSClient  # noqa: E402
 from .twitch.auto_category import AutomaticCategoryManager  # noqa: E402
 from .twitch.client import TwitchClient  # noqa: E402
@@ -71,6 +74,10 @@ class LinuxStreamDeckApp:
         self._start_hidden = start_hidden
         self._quitting = False
         self.obs_password_ready = False
+        self._arcade_started = False
+        self._arcade_game_active = False
+        self._arcade_obs_active = False
+        self._arcade_alerts: list[dict] = []
 
         # Asked before loading, which is what creates the file: a first run is
         # the one moment an empty deck is worth offering to fill.
@@ -81,6 +88,12 @@ class LinuxStreamDeckApp:
         self.ai = AIService()
         self.bus = EventBus()
         self.bus.dispatcher = GLib.idle_add
+        self.arcade = ArcadeEconomy(self.config.games.arcade, self.bus)
+        if self.arcade.initialize():
+            # initialize() runs before the game.settings subscriber exists.
+            self.config.save()
+        self.challenges = ChallengeService(self.config, self.bus, self.arcade)
+        self.arcade_sound = ArcadeSoundPlayer()
         self.obs = OBSClient(self.bus)
         self.twitch = TwitchClient(
             self.bus,
@@ -91,6 +104,13 @@ class LinuxStreamDeckApp:
             self.config, self.bus, self.twitch
         )
         self.bus.subscribe("notification", self._show_notification)
+        self.bus.subscribe("arcade.refill", self._on_arcade_refill)
+        self.bus.subscribe("arcade.challenge", self._on_arcade_challenge)
+        self.bus.subscribe(
+            "arcade.challenge_summary", self._on_arcade_challenge_summary
+        )
+        self.bus.subscribe("game.state", self._on_arcade_game_state)
+        self.bus.subscribe("game.request", self._on_game_request)
         self.ha_tokens = HomeAssistantTokenStore()
         self.home_assistant = HomeAssistantClient(
             store=self.ha_tokens,
@@ -113,6 +133,8 @@ class LinuxStreamDeckApp:
             self.config, self.bus, self.obs, self.deck, twitch=self.twitch,
             home_assistant=self.home_assistant,
             twitch_categories=self.twitch_categories,
+            arcade_economy=self.arcade,
+            arcade_sound=self.arcade_sound.play,
         )
         self.bus.subscribe("game.settings", self._save_game_settings)
         # A state that changed while nobody was looking repaints the deck at
@@ -133,6 +155,89 @@ class LinuxStreamDeckApp:
         self.deck.set_screensaver_suppressed(
             bool(_data["recording"] or _data["streaming"])
         )
+        self._arcade_obs_active = bool(
+            _data["recording"] or _data["streaming"]
+        )
+        flush = getattr(self, "_flush_arcade_alerts", None)
+        if callable(flush):
+            flush()
+
+    def _on_arcade_game_state(self, _topic, data: dict) -> None:
+        self._arcade_game_active = bool(data.get("active"))
+        self._flush_arcade_alerts()
+
+    def _on_game_request(self, _topic, data: dict) -> None:
+        game_id = str(data.get("game") or "")
+        if game_id:
+            self.request_game(game_id)
+
+    def _on_arcade_refill(self, _topic, data: dict) -> None:
+        amount = int(data.get("amount") or 0)
+        self._arcade_alerts.append(
+            {
+                "id": "arcade-refill",
+                "title": f"Daily rescue: +{amount} Sparks",
+                "body": (
+                    f"Your Arcade wallet now holds {int(data.get('balance') or 0)} "
+                    "Sparks. Deck Sparks have no monetary value."
+                ),
+                "sound": bool(data.get("sound")),
+                "visual": bool(data.get("visual")),
+            }
+        )
+        self._flush_arcade_alerts()
+
+    def _on_arcade_challenge(self, _topic, data: dict) -> None:
+        reward = int(data.get("reward") or 0)
+        self._arcade_alerts.append(
+            {
+                "id": f"arcade-challenge-{data.get('id') or 'complete'}",
+                "title": "Spark Challenge complete",
+                "body": (
+                    f"{data.get('title') or 'Challenge'}: +{reward} Sparks "
+                    f"({int(data.get('balance') or 0)} total)."
+                ),
+            }
+        )
+        self._flush_arcade_alerts()
+
+    def _on_arcade_challenge_summary(self, _topic, data: dict) -> None:
+        self._arcade_alerts.append(
+            {
+                "id": "arcade-retroactive-challenges",
+                "title": "Existing setup rewarded",
+                "body": (
+                    f"{int(data.get('count') or 0)} Spark Challenges were already "
+                    f"complete: +{int(data.get('reward') or 0)} Sparks."
+                ),
+            }
+        )
+        self._flush_arcade_alerts()
+
+    def _flush_arcade_alerts(self) -> None:
+        """Wait until games and live OBS output have released the user's focus."""
+        if self._arcade_game_active or self._arcade_obs_active or not self._arcade_alerts:
+            return
+        alerts, self._arcade_alerts = self._arcade_alerts, []
+        for alert in alerts:
+            self.bus.emit(
+                "notification",
+                id=alert["id"],
+                title=alert["title"],
+                body=alert["body"],
+            )
+            self.bus.emit("status", text=alert["title"])
+            if alert.get("sound"):
+                self.arcade_sound.play_refill()
+            if alert.get("visual"):
+                self.controller.show_arcade_flash()
+
+    def _arcade_tick(self) -> bool:
+        if self._shutting_down:
+            return False
+        self.arcade.check_refill()
+        self.arcade.publish()
+        return True
 
     def _show_notification(self, _topic, data: dict) -> None:
         """One quiet desktop notification for unattended background work."""
@@ -164,6 +269,11 @@ class LinuxStreamDeckApp:
             # cannot delay the window appearing.
             self.twitch.start()
             self.events.start()
+            if not self._arcade_started:
+                self._arcade_started = True
+                self.arcade.check_refill()
+                self.challenges.scan(retroactive=True)
+                GLib.timeout_add_seconds(60, self._arcade_tick)
             # Only a session-login start may stay hidden, and only when the
             # status icon is really there to bring the window back.
             if self._start_hidden and self.tray is not None:
@@ -197,6 +307,9 @@ class LinuxStreamDeckApp:
             self.tray.stop()
             self.tray = None
         self.controller.shutdown()
+        arcade_sound = getattr(self, "arcade_sound", None)
+        if arcade_sound is not None:
+            arcade_sound.shutdown()
         self.twitch_categories.stop()
         self.deck.stop()
         self.obs.stop()
@@ -233,6 +346,9 @@ class LinuxStreamDeckApp:
             on_stop_game=self.controller.stop_game,
             game_active=lambda: self.controller.games.active,
             game_name=lambda: self.controller.games.game_name,
+            arcade_balance=lambda: self.arcade.balance,
+            unlocked_games=lambda: tuple(self.config.games.arcade.unlocked_games),
+            on_arcade_settings=self.open_arcade_settings,
         )
         if not tray.start():
             return
@@ -241,6 +357,7 @@ class LinuxStreamDeckApp:
         # event, so the icon's profile list never goes stale.
         self.bus.subscribe("profile.changed", lambda *_a: tray.refresh())
         self.bus.subscribe("game.state", lambda *_a: tray.refresh())
+        self.bus.subscribe("arcade.state", lambda *_a: tray.refresh())
 
     def _tray_profiles(self) -> tuple[list[str], int]:
         return (
@@ -281,6 +398,12 @@ class LinuxStreamDeckApp:
             self.controller.start_game(game_id)
             return
         self.window.request_game(game_id)
+
+    def open_arcade_settings(self) -> None:
+        """Show Arcade progress from either the window or status icon."""
+        self.present_window()
+        if self.window is not None:
+            self.window.open_arcade_settings()
 
     def request_quit(self) -> None:
         """Quit from the status icon, giving the window a chance to confirm."""
@@ -425,6 +548,7 @@ class LinuxStreamDeckApp:
         )
         exit_cfg.image_path = str(exit_display_image or "")
         self.config.save()
+        self.bus.emit("configuration.changed")
         self.deck.configure_screensaver(
             cfg.enabled,
             cfg.style,

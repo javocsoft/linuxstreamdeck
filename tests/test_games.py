@@ -6,7 +6,7 @@ import unittest
 
 from PIL import Image, ImageChops
 
-from linuxstreamdeck.core.config import Config, GameSettings
+from linuxstreamdeck.core.config import ArcadeSettings, Config, GameSettings
 from linuxstreamdeck.core.events import EventBus
 from linuxstreamdeck.games.manager import GameManager
 from linuxstreamdeck.games.mole_smash import (
@@ -342,7 +342,17 @@ class ManagerTests(unittest.TestCase):
         manager = GameManager(
             self.bus,
             deck,
-            GameSettings(relay_sound_enabled=False),
+            GameSettings(
+                relay_sound_enabled=False,
+                arcade=ArcadeSettings(
+                    unlocked_games=[
+                        "circuit_breaker",
+                        "mole_smash",
+                        "neon_jackpot",
+                        "neon_relay",
+                    ]
+                ),
+            ),
             lambda: None,
             sound_player=FakeSound(),
         )
