@@ -112,7 +112,7 @@ class ExitDisplayConfigTests(unittest.TestCase):
         with zipfile.ZipFile(original) as archive:
             manifest = archive.read(EXPORT_MANIFEST_FILE)
             raw = json.loads(archive.read(EXPORT_CONFIG_FILE))
-        raw["exit_display"]["image_path"] = (
+        raw["decks"][0]["exit_display"]["image_path"] = (
             f"{EXPORT_EXIT_IMAGE_PREFIX}../outside.png"
         )
         with zipfile.ZipFile(malicious, "w") as archive:
@@ -121,6 +121,33 @@ class ExitDisplayConfigTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "invalid exit image path"):
             Config().import_bundle(malicious)
+
+    def test_each_workspace_exit_image_survives_a_portable_round_trip(self) -> None:
+        second_image = self.root / "studio-exit.png"
+        Image.new("RGB", (32, 32), "#c83cff").save(second_image)
+        source = Config()
+        source.exit_display.mode = EXIT_DISPLAY_CUSTOM
+        source.exit_display.image_path = str(self.image)
+        second = source.add_workspace("Studio")
+        second.exit_display.mode = EXIT_DISPLAY_CUSTOM
+        second.exit_display.image_path = str(second_image)
+        bundle = self.root / "two-exit-images.lsdconfig"
+
+        exported = source.export_bundle(bundle)
+        restored = Config()
+        imported = restored.import_bundle(bundle)
+
+        self.assertTrue(exported.bundled_exit_image)
+        self.assertTrue(imported.restored_exit_image)
+        self.assertEqual(len(restored.decks), 2)
+        self.assertEqual(
+            Path(restored.decks[0].exit_display.image_path).read_bytes(),
+            self.image.read_bytes(),
+        )
+        self.assertEqual(
+            Path(restored.decks[1].exit_display.image_path).read_bytes(),
+            second_image.read_bytes(),
+        )
 
 
 class ExitDisplayImageTests(unittest.TestCase):

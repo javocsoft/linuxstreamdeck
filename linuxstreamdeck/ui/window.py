@@ -35,6 +35,13 @@ log = logging.getLogger(__name__)
 GRID_COLS = 5
 KEY_PIXELS = 96
 
+# The device/profile/page selectors make the leading side of the header fairly
+# wide. At 980 px GTK had to ellipsize the application name in the centre; this
+# small increase keeps the full LinuxStreamDeck identity visible at the default
+# size while the window remains shrinkable on smaller screens.
+DEFAULT_WINDOW_WIDTH = 1040
+DEFAULT_WINDOW_HEIGHT = 560
+
 # How long the editor panel's width has to stay put before it is written to the
 # configuration. A save is a file write plus a backup rotation, and dragging the
 # handle emits a position change per pixel of pointer movement.
@@ -238,12 +245,13 @@ class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app.gtk_app, title=APP_NAME)
         self.app = app
-        self.set_default_size(980, 560)
+        self.set_default_size(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
         self.selected: int | None = None
         self._key_buttons: list[Gtk.Button] = []
         self._key_pictures: list[Gtk.Picture] = []
         self._updating_pages = False
         self._updating_profiles = False
+        self._updating_decks = False
         self._selected_container = None
         self._unsaved_dialog: Adw.MessageDialog | None = None
         self._arcade_dialog: Adw.Window | None = None
@@ -273,6 +281,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._build_ui()
         self._add_window_shortcuts()
         self._connect_bus()
+        self._refresh_deck_dropdown()
         self._refresh_profile_dropdown()
         self._refresh_page_dropdown()
         self._refresh_breadcrumb()
@@ -283,6 +292,24 @@ class MainWindow(Adw.ApplicationWindow):
     def _build_ui(self) -> None:
         view = Adw.ToolbarView()
         header = Adw.HeaderBar()
+
+        # DEVICE selector. Every connected or remembered deck has an entirely
+        # independent workspace; changing this only changes what the editor is
+        # looking at, while every physical deck keeps running.
+        self.deck_dropdown = Gtk.DropDown.new_from_strings([])
+        self.deck_dropdown.set_tooltip_text("Stream Deck to configure")
+        self.deck_dropdown.connect("notify::selected", self._on_deck_selected)
+        header.pack_start(self.deck_dropdown)
+        deck_menu = Gio.Menu()
+        deck_menu.append("Rename device…", "win.deck-rename")
+        deck_menu.append("Forget offline device…", "win.deck-forget")
+        self.deck_menu_btn = Gtk.MenuButton(
+            icon_name="view-more-symbolic",
+            tooltip_text="Manage Stream Deck workspaces",
+            menu_model=deck_menu,
+        )
+        header.pack_start(self.deck_menu_btn)
+        header.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
         # PROFILE selector + profiles menu
         self.profile_dropdown = Gtk.DropDown.new_from_strings([])
@@ -511,6 +538,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_deck_connected(self, _topic: str, data: dict) -> None:
         """Reshape the on-screen grid if the deck that arrived is a different one."""
+        self._refresh_deck_dropdown()
+        if not self._selected_event(data):
+            return
         deck = self.app.deck
         shape = (int(deck.key_count), max(1, int(deck.columns)))
         if shape != (len(self._key_buttons), self._grid_columns):
@@ -530,19 +560,69 @@ class MainWindow(Adw.ApplicationWindow):
         bus.subscribe("ui.screensaver_frame", self._on_screensaver_frame)
         bus.subscribe("ui.game_hud", self._on_game_hud)
         bus.subscribe("profile.changed", self._on_profile_changed)
-        bus.subscribe("page.changed", lambda t, d: self._on_page_changed())
-        bus.subscribe("folder.changed", lambda t, d: self._on_folder_changed())
+        bus.subscribe("page.changed", self._on_page_event)
+        bus.subscribe("folder.changed", self._on_folder_event)
         bus.subscribe("deck.connected", self._on_deck_connected)
-        for topic in ("deck.disconnected",
-                      "obs.connected", "obs.disconnected"):
+        bus.subscribe("deck.disconnected", self._on_deck_disconnected)
+        bus.subscribe("deck.list_changed", self._on_deck_list_changed)
+        bus.subscribe("deck.workspace_added", self._on_deck_list_changed)
+        bus.subscribe("deck.workspace_removed", self._on_deck_workspace_removed)
+        for topic in ("obs.connected", "obs.disconnected"):
             bus.subscribe(topic, lambda t, d: self._update_status())
         bus.subscribe("status", lambda t, d: self._flash_status(d.get("text", "")))
         bus.subscribe("preflight.report", self._on_preflight_report)
         bus.subscribe("game.state", self._on_game_state)
+        bus.subscribe("configuration.replaced", self._on_configuration_replaced)
 
     # ---------- callbacks ----------
 
+    def _selected_event(self, data: dict) -> bool:
+        return data.get("deck_id", self.app.config.selected_deck_id) == (
+            self.app.config.selected_deck_id
+        )
+
+    def _on_deck_list_changed(self, _topic: str, _data: dict) -> None:
+        self._refresh_deck_dropdown()
+
+    def _on_deck_disconnected(self, _topic: str, data: dict) -> None:
+        self._refresh_deck_dropdown()
+        if self._selected_event(data):
+            self._update_status()
+
+    def _on_deck_workspace_removed(self, _topic: str, _data: dict) -> None:
+        self._clear_selection()
+        self._build_key_grid()
+        self._refresh_deck_dropdown()
+        self._refresh_profile_dropdown()
+        self._refresh_page_dropdown()
+        self._refresh_breadcrumb()
+        self.dial_row.rebuild()
+        self.brightness.set_value(self.app.config.brightness)
+        self.app.controller.refresh()
+        self._update_status()
+
+    def _on_page_event(self, _topic: str, data: dict) -> None:
+        if self._selected_event(data):
+            self._on_page_changed()
+
+    def _on_folder_event(self, _topic: str, data: dict) -> None:
+        if self._selected_event(data):
+            self._on_folder_changed()
+
+    def _on_configuration_replaced(self, _topic: str, _data: dict) -> None:
+        self._clear_selection()
+        self._build_key_grid()
+        self._refresh_deck_dropdown()
+        self._refresh_profile_dropdown()
+        self._refresh_page_dropdown()
+        self._refresh_breadcrumb()
+        self.dial_row.rebuild()
+        self.brightness.set_value(self.app.config.brightness)
+        self._update_status()
+
     def _on_key_image(self, topic: str, data: dict) -> None:
+        if not self._selected_event(data):
+            return
         index, png = data["index"], data["png"]
         if index < len(self._key_pictures):
             texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
@@ -550,6 +630,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_game_state(self, _topic: str, data: dict) -> None:
         """Turn the editor grid into a real virtual game controller."""
+        if not self._selected_event(data):
+            return
         active = bool(data.get("active"))
         self._clear_drag_feedback()
         if active:
@@ -587,6 +669,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_game_hud(self, _topic: str, data: dict) -> None:
         """Mirror the Stream Deck + game strip below the virtual keys."""
+        if not self._selected_event(data):
+            return
         png = data.get("png", b"")
         if not png:
             self._game_hud.set_visible(False)
@@ -702,6 +786,8 @@ class MainWindow(Adw.ApplicationWindow):
                 button.set_tooltip_text(None)
 
     def _on_screensaver_frame(self, _topic: str, data: dict) -> None:
+        if not self._selected_event(data):
+            return
         for index, png in enumerate(data.get("images", ())):
             if index >= len(self._key_pictures):
                 break
@@ -894,6 +980,8 @@ class MainWindow(Adw.ApplicationWindow):
                          ("key-find", lambda: self.find_key()),
                          ("key-export", self._export_selected),
                          ("key-import", self._import_selected),
+                         ("deck-rename", self._rename_deck),
+                         ("deck-forget", self._forget_deck),
                          ("profile-new", self._new_profile),
                          ("profile-edit", self._edit_profile),
                          ("profile-duplicate", self._duplicate_profile),
@@ -921,6 +1009,150 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ---------- profiles ----------
 
+    def _rename_deck(self) -> None:
+        entry = Gtk.Entry(text=self.app.config.workspace.name)
+        entry.set_activates_default(True)
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Rename Stream Deck",
+            body="Use a name that makes this device easy to recognise.",
+            extra_child=entry,
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("rename", "Rename")
+        dialog.set_response_appearance(
+            "rename", Adw.ResponseAppearance.SUGGESTED
+        )
+        dialog.set_default_response("rename")
+        dialog.set_close_response("cancel")
+        dialog.connect(
+            "response",
+            lambda _dialog, response: (
+                self.app.rename_selected_deck(entry.get_text())
+                if response == "rename"
+                else None
+            ),
+        )
+        dialog.present()
+        entry.grab_focus()
+        entry.select_region(0, -1)
+
+    def _forget_deck(self) -> None:
+        self._confirm_unsaved_changes(
+            "forgetting this Stream Deck workspace",
+            self._confirm_forget_deck,
+            offer_save=False,
+        )
+
+    def _confirm_forget_deck(self) -> None:
+        workspace = self.app.config.workspace
+        if self.app.deck.connected:
+            self._flash_status("Disconnect this Stream Deck before forgetting it")
+            return
+        if len(self.app.config.decks) <= 1:
+            self._flash_status("The only Stream Deck workspace cannot be forgotten")
+            return
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading=f"Forget {workspace.name}?",
+            body=(
+                "Its profiles, pages, keys and display settings will be removed. "
+                "Export the configuration first if you may need them later."
+            ),
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("forget", "Forget")
+        dialog.set_response_appearance(
+            "forget", Adw.ResponseAppearance.DESTRUCTIVE
+        )
+        dialog.set_close_response("cancel")
+        dialog.connect(
+            "response",
+            lambda _dialog, response: (
+                self.app.forget_selected_deck()
+                if response == "forget"
+                else None
+            ),
+        )
+        dialog.present()
+
+    def _deck_labels(self) -> list[str]:
+        # Keep the text stable while the startup animation owns the physical
+        # deck. Adding and then removing "(offline)" changed the leading side's
+        # natural width, so GTK visibly reflowed and un-ellipsized the centred
+        # application title a moment after the window appeared. Connection
+        # state remains available in the tooltip and bottom status line.
+        return [workspace.name for workspace in self.app.config.decks]
+
+    def _refresh_deck_dropdown(self) -> None:
+        self._updating_decks = True
+        workspaces = self.app.config.decks
+        self.deck_dropdown.set_model(Gtk.StringList.new(self._deck_labels()))
+        selected = next(
+            (
+                index
+                for index, workspace in enumerate(workspaces)
+                if workspace.id == self.app.config.selected_deck_id
+            ),
+            0,
+        )
+        self.deck_dropdown.set_selected(selected)
+        workspace = workspaces[selected]
+        state = "connected" if self.app.deck.connected else "offline"
+        model = workspace.model or "Stream Deck"
+        self.deck_dropdown.set_tooltip_text(
+            f"Configure {workspace.name} - {model}, {state}"
+        )
+        forget = self._key_actions.get("deck-forget")
+        if forget is not None:
+            forget.set_enabled(
+                not self.app.deck.connected and len(workspaces) > 1
+            )
+        self._updating_decks = False
+
+    def _on_deck_selected(self, dropdown, _pspec) -> None:
+        if self._updating_decks:
+            return
+        index = dropdown.get_selected()
+        if index == Gtk.INVALID_LIST_POSITION or index >= len(self.app.config.decks):
+            return
+        workspace = self.app.config.decks[index]
+        if workspace.id == self.app.config.selected_deck_id:
+            return
+        if self.editor.has_unsaved_changes():
+            self._refresh_deck_dropdown()
+        self._confirm_unsaved_changes(
+            f"switching to {workspace.name}",
+            lambda: self._apply_deck_selection(workspace.id),
+        )
+
+    def _apply_deck_selection(self, deck_id: str) -> None:
+        if not self.app.select_deck(deck_id):
+            self._refresh_deck_dropdown()
+            return
+        self._clear_selection()
+        self._last_key_click = None
+        self._build_key_grid()
+        self._refresh_deck_dropdown()
+        self._refresh_profile_dropdown()
+        self._refresh_page_dropdown()
+        self._refresh_breadcrumb()
+        self.dial_row.rebuild()
+        # Updating the scale emits value-changed; the handler sees the same
+        # persisted value and performs no redundant HID write.
+        self.brightness.set_value(self.app.config.brightness)
+        self.app.controller.refresh()
+        self._on_game_state(
+            "game.state",
+            {
+                "deck_id": deck_id,
+                "active": self.app.controller.games.active,
+                "name": self.app.controller.games.game_name,
+                "hint": "Use the Stream Deck keys to play.",
+            },
+        )
+        self._update_status()
+
     def _refresh_profile_dropdown(self) -> None:
         self._updating_profiles = True
         profiles = self.app.config.profiles
@@ -943,6 +1175,8 @@ class MainWindow(Adw.ApplicationWindow):
             )
 
     def _on_profile_changed(self, topic: str, data: dict) -> None:
+        if not self._selected_event(data):
+            return
         self._refresh_profile_dropdown()
         self.dial_row.refresh()
         desc = data.get("description", "")
@@ -1075,7 +1309,7 @@ class MainWindow(Adw.ApplicationWindow):
                 )
             if exported.missing_exit_image:
                 warnings.append(
-                    "The custom exit image could not be found or included."
+                    "One or more custom exit images could not be found or included."
                 )
             self._show_configuration_error(
                 "Configuration exported with warnings",
@@ -1137,7 +1371,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _apply_configuration_import(self, source: Path) -> None:
         try:
-            imported = self.app.controller.import_configuration(source)
+            imported = self.app.import_configuration(source)
         except Exception as error:
             log.exception("Could not import the configuration")
             self._show_configuration_error("Import failed", str(error))
@@ -1153,7 +1387,7 @@ class MainWindow(Adw.ApplicationWindow):
         if imported.restored_audio:
             restored.append(f"{imported.restored_audio} audio file(s)")
         if imported.restored_exit_image:
-            restored.append("the custom exit image")
+            restored.append("custom exit images")
         if restored:
             text += f"; restored {', '.join(restored)}"
         GLib.idle_add(lambda: (self._flash_status(text), False)[1])
@@ -1192,7 +1426,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _apply_backup_restore(self, info) -> None:
         try:
-            self.app.controller.restore_backup(info.path)
+            self.app.restore_configuration(info.path)
         except Exception as error:
             log.exception("Could not restore the backup")
             self._show_configuration_error("Restore failed", str(error))
@@ -1710,6 +1944,11 @@ class MainWindow(Adw.ApplicationWindow):
         )
 
     def _apply_go_to_key(self, location) -> None:
+        location_deck = getattr(
+            location, "deck_id", self.app.config.selected_deck_id
+        )
+        if location_deck != self.app.config.selected_deck_id:
+            self._apply_deck_selection(location_deck)
         controller = self.app.controller
         # Order matters: the profile owns the pages, and the folder path is
         # resolved against whichever page ends up active.
@@ -2225,6 +2464,8 @@ class MainWindow(Adw.ApplicationWindow):
         already open: the report is worth reading, but not worth interrupting
         someone who is looking at their deck rather than at this.
         """
+        if not self._selected_event(data):
+            return
         checks = data.get("checks") or ()
         if not checks or not self.get_visible():
             return
@@ -2313,10 +2554,15 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _update_status(self) -> None:
         deck = self.app.deck
+        workspace = self.app.config.workspace
+        connected_count = sum(
+            1 for endpoint in self.app._decks.values() if endpoint.connected
+        )
         deck_txt = (
-            f"Deck: connected ({deck.key_count} keys)"
+            f"{workspace.name}: connected ({deck.key_count} keys; "
+            f"{connected_count} total)"
             if deck.connected
-            else "Deck: not connected (virtual deck active)"
+            else f"{workspace.name}: offline (virtual deck active)"
         )
         obs_txt = (
             f"OBS: connected to {self.app.obs.host}:{self.app.obs.port}"

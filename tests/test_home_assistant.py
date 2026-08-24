@@ -611,16 +611,15 @@ class ChangeNoticeTests(ClientTestCase):
 
         self.assertEqual(client.cached_state("light.kitchen"), "on")
 
-    def test_the_deck_is_what_listens(self) -> None:
-        """Wired after the controller exists, since it is the controller's
-        repaint that has to be called."""
+    def test_every_deck_is_what_listens(self) -> None:
+        """A shared entity change repaints every independent deck runtime."""
         import inspect
 
         from linuxstreamdeck.app import LinuxStreamDeckApp
 
         source = inspect.getsource(LinuxStreamDeckApp.__init__)
         self.assertIn(
-            "self.home_assistant.on_change = self.controller.refresh", source
+            "self.home_assistant.on_change = self.refresh_all_decks", source
         )
 
 

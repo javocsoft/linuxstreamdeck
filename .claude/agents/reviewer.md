@@ -76,7 +76,7 @@ Read `AGENTS.md` sections 5-6 for the rationale.
 9. **Feedback colors.** OBS feedback should reuse shared state color constants.
 10. **Running feedback concurrency.** Multi/toggle activity and opted-in blocking
    single actions must count every queued or running invocation by
-   profile/page/key; toggle feedback returns only after the count reaches zero.
+   device-scoped `RuntimeKey`; toggle feedback returns only after the count reaches zero.
    Action, timer-sound and render executors must remain separate, and pulses
    should refresh only busy keys in the active view. Controller shutdown must set
    stopping; stop/clear clocks and signal completion sounds; wake activity and
@@ -88,7 +88,7 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    `ActionContext` so shutdown or a same-key replacement cannot hold it
    indefinitely.
 12. **Restartable execution ordering.** Cancellation controls must remain scoped
-   by profile/page/key. Repressing a key whose sequence contains
+   by device-scoped `RuntimeKey`. Repressing a key whose sequence contains
    `restart_on_repress` must cancel the predecessor, wait for its `finished`
    signal before replacement execution, and skip canceled queued invocations so
    rapid presses collapse to the latest run. Blocking actions and `sys.wait` must
@@ -106,19 +106,21 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    (`startup_frames()`, `screensaver_frame()`, `exit_image_tiles()`) must split
    their canvas along the connected device's own `columns`, never a hardcoded
    constant; `_device_columns()` must derive it from `key_layout()` and fall
-   back sanely when the driver cannot answer. `_try_open()` must open only the
-   first enumerated device, log failures with `exc_info=True`, and
-   `_report_extra_devices()` / `_note_open_failure()` must not repeat their
-   status message on every scan. A device that fails `_is_visual()` (such as
-   the Pedal) must be refused through `_reject_device()` rather than opened.
-   After suspend/resume, device health must require both an open HID handle and
-   an enumerated path. Only a real `TransportError` from a physical writer may
-   request reconnection; conversion and programming errors must retain their
-   traceback without causing a reconnect loop. That request must wake the
-   monitor, stop further writes to the failed handle, detach it and reopen in
-   the same scan pass. Clear it when detaching and publish a replacement
-   atomically under the HID lock so recovery cannot erase a newer failure or
-   suppress the virtual deck's manual screen-saver preview indefinitely.
+   back sanely when the driver cannot answer. `DeckFleet` must remain the sole
+   production enumerator, open every visual device once, bind remembered serials
+   before unbound workspaces and keep one endpoint/controller per workspace.
+   Every device-local event and `RuntimeKey` must carry the deck identity;
+   changing the UI selector cannot retarget an existing controller's config.
+   A device that fails `_is_visual()` (such as the Pedal) must be refused rather
+   than assigned. After suspend/resume, device health must require both an open
+   HID handle and a live connection. Only a real `TransportError` from a
+   physical writer may request reconnection; conversion and programming errors
+   must retain their traceback without causing a reconnect loop. That request
+   must wake the fleet, stop further writes to only the failed handle, detach it
+   and reopen it in the same scan pass while other decks remain active. Clear it
+   when detaching and publish a replacement atomically under the endpoint HID
+   lock so recovery cannot erase a newer failure or suppress that workspace's
+   virtual screen-saver preview indefinitely.
 15. **Page navigation compatibility.** Only `nav.page.next`,
    `nav.page.previous` and `nav.page.go` may be registered or exposed to AI.
    `KeyConfig.from_dict()` must migrate legacy `nav.page` actions in single,
@@ -128,21 +130,23 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    every same-profile go-to reference without disturbing editor selection.
    Selecting the current page must not save or emit redundant events.
 16. **Stateful clock lifecycle.** Countdown/stopwatch runtime and completion
-   controls must remain keyed by profile/page/key, with that identity propagated
+   controls must remain keyed by device-scoped `RuntimeKey`, with that identity propagated
    through `ActionContext`. Single-action clocks must use immediate execution,
    while the 0.1-second scheduler repaints only changed seconds in the active
    view without pausing hidden clocks. DnD must move state; edit/paste/clear must
    reset one position; page/profile deletion, import and shutdown must clear
    state safely. Emit each completion once, run sounds outside action workers and
    cancel them on reset/shutdown.
-17. **Portable asset archives.** `.lsdconfig` export v4 must preserve folder
+17. **Portable asset archives.** `.lsdconfig` export v6 must preserve every
+   deck workspace, folder
    subtrees and deduplicate supported `sys.audio` files and `sys.timer` `sound`
    parameters, including identical content across both actions, while retaining
-   v1-v3 import compatibility and enforcing per-file/total limits. It must
-   include at most one supported BMP/JPEG/PNG/WebP custom exit image with a
-   50 MiB limit. Import must reject unsafe or unsupported archive paths, enforce
-   limits before writing, restore audio only below `CONFIG_DIR/imported-audio`
-   and restore the exit image only below `CONFIG_DIR/imported-exit-images`.
+   v1-v5 import compatibility and enforcing per-file/total limits. It must clear
+   hardware serial/vendor/product bindings and include each workspace's supported
+   BMP/JPEG/PNG/WebP custom exit image within the 50 MiB total limit. Import must
+   reject unsafe or unsupported archive paths, enforce limits before writing,
+   restore audio only below `CONFIG_DIR/imported-audio` and restore exit images
+   only below `CONFIG_DIR/imported-exit-images`.
    Single-key bundles must import v1, export v2 with folder support and remain
    distinct from full configuration archives.
 18. **AI proposal safety.** Provider API keys must remain per-provider secrets and

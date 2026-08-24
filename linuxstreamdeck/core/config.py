@@ -14,7 +14,9 @@ import math
 import os
 import shutil
 import tempfile
+import threading
 import time
+import uuid
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
@@ -214,12 +216,13 @@ SUPPORTED_EXIT_IMAGE_EXTENSIONS = frozenset(
 )
 
 EXPORT_FORMAT = "linuxstreamdeck-configuration"
-EXPORT_VERSION = 5
+EXPORT_VERSION = 6
 # Version 4 introduced folder keys. Version 5 adds the portable Arcade wallet,
 # permanent game unlocks and one-time Spark Challenges. Older exports stay
-# importable; older applications reject a v5 bundle instead of silently
-# discarding progress that the user deliberately backed up.
-SUPPORTED_EXPORT_VERSIONS = (1, 2, 3, 4, EXPORT_VERSION)
+# importable; older applications reject a newer bundle instead of silently
+# discarding progress that the user deliberately backed up. Version 6 adds
+# independent workspaces for multiple physical Stream Decks.
+SUPPORTED_EXPORT_VERSIONS = (1, 2, 3, 4, 5, EXPORT_VERSION)
 EXPORT_CONFIG_FILE = "config.json"
 EXPORT_MANIFEST_FILE = "manifest.json"
 # Single-key bundles reuse the archive layout and asset prefixes of a full
@@ -886,29 +889,191 @@ class GameSettings:
     arcade: ArcadeSettings = field(default_factory=ArcadeSettings)
 
 
+PRIMARY_DECK_ID = "primary"
+
+
 @dataclass
-class Config:
+class DeckWorkspace:
+    """Configuration and remembered hardware identity for one Stream Deck."""
+
+    id: str = PRIMARY_DECK_ID
+    name: str = "Stream Deck"
     profiles: list[Profile] = field(default_factory=lambda: [Profile()])
     current_profile: int = 0
+    screensaver: ScreenSaverSettings = field(default_factory=ScreenSaverSettings)
+    exit_display: ExitDisplaySettings = field(default_factory=ExitDisplaySettings)
+    brightness: int = 80
+    serial_number: str = ""
+    vendor_id: int = 0
+    product_id: int = 0
+    model: str = ""
+    key_count: int = 15
+    columns: int = 5
+    dial_count: int = 0
+    touch_width: int = 0
+    touch_height: int = 0
+
+    @property
+    def profile(self) -> Profile:
+        return self.profiles[self.current_profile]
+
+    @property
+    def pages(self) -> list[Page]:
+        return self.profile.pages
+
+    @property
+    def current_page(self) -> int:
+        return self.profile.current_page
+
+    @current_page.setter
+    def current_page(self, value: int) -> None:
+        self.profile.current_page = value
+
+    @property
+    def connected_identity(self) -> tuple[int, int, str] | None:
+        if not self.serial_number:
+            return None
+        return (self.vendor_id, self.product_id, self.serial_number)
+
+
+@dataclass(init=False)
+class Config:
+    decks: list[DeckWorkspace] = field(default_factory=list)
+    selected_deck_id: str = PRIMARY_DECK_ID
     obs: ObsSettings = field(default_factory=ObsSettings)
     ai: AISettings = field(default_factory=AISettings)
     twitch: TwitchSettings = field(default_factory=TwitchSettings)
     home_assistant: HomeAssistantSettings = field(
         default_factory=lambda: HomeAssistantSettings()
     )
-    screensaver: ScreenSaverSettings = field(default_factory=ScreenSaverSettings)
-    exit_display: ExitDisplaySettings = field(default_factory=ExitDisplaySettings)
     games: GameSettings = field(default_factory=GameSettings)
-    brightness: int = 80
     close_action: str = DEFAULT_CLOSE_ACTION
     editor_width: int = DEFAULT_EDITOR_WIDTH
     obs_password_needs_migration: bool = field(
         default=False, repr=False, compare=False
     )
 
+    def __init__(
+        self,
+        *,
+        decks: list[DeckWorkspace] | None = None,
+        selected_deck_id: str = PRIMARY_DECK_ID,
+        profiles: list[Profile] | None = None,
+        current_profile: int = 0,
+        obs: ObsSettings | None = None,
+        ai: AISettings | None = None,
+        twitch: TwitchSettings | None = None,
+        home_assistant: HomeAssistantSettings | None = None,
+        screensaver: ScreenSaverSettings | None = None,
+        exit_display: ExitDisplaySettings | None = None,
+        games: GameSettings | None = None,
+        brightness: int = 80,
+        close_action: str = DEFAULT_CLOSE_ACTION,
+        editor_width: int = DEFAULT_EDITOR_WIDTH,
+        obs_password_needs_migration: bool = False,
+    ):
+        # The legacy keyword arguments remain accepted for tests, extensions and
+        # callers which construct an in-memory single-deck configuration.
+        if decks is None:
+            decks = [DeckWorkspace(
+                profiles=profiles or [Profile()],
+                current_profile=current_profile,
+                screensaver=screensaver or ScreenSaverSettings(),
+                exit_display=exit_display or ExitDisplaySettings(),
+                brightness=brightness,
+            )]
+        self.decks = decks or [DeckWorkspace()]
+        ids = {workspace.id for workspace in self.decks}
+        self.selected_deck_id = (
+            selected_deck_id if selected_deck_id in ids else self.decks[0].id
+        )
+        self.obs = obs or ObsSettings()
+        self.ai = ai or AISettings()
+        self.twitch = twitch or TwitchSettings()
+        self.home_assistant = home_assistant or HomeAssistantSettings()
+        self.games = games or GameSettings()
+        self.close_action = close_action
+        self.editor_width = editor_width
+        self.obs_password_needs_migration = obs_password_needs_migration
+        self._save_lock = threading.RLock()
+
     # ---------- access to the active profile ----------
     # `pages` and `current_page` delegate to the active profile so the rest of the
     # code (controller, actions, UI) keeps using them exactly as before.
+
+    @property
+    def workspace(self) -> DeckWorkspace:
+        for workspace in self.decks:
+            if workspace.id == self.selected_deck_id:
+                return workspace
+        self.selected_deck_id = self.decks[0].id
+        return self.decks[0]
+
+    def workspace_by_id(self, deck_id: str) -> DeckWorkspace:
+        for workspace in self.decks:
+            if workspace.id == deck_id:
+                return workspace
+        raise KeyError(deck_id)
+
+    def view(self, deck_id: str) -> "DeckConfigView":
+        self.workspace_by_id(deck_id)
+        return DeckConfigView(self, deck_id)
+
+    def add_workspace(self, name: str = "Stream Deck") -> DeckWorkspace:
+        workspace = DeckWorkspace(id=uuid.uuid4().hex, name=name or "Stream Deck")
+        self.decks.append(workspace)
+        return workspace
+
+    def remove_workspace(self, deck_id: str) -> bool:
+        if len(self.decks) == 1:
+            return False
+        before = len(self.decks)
+        self.decks = [item for item in self.decks if item.id != deck_id]
+        if len(self.decks) == before:
+            return False
+        if self.selected_deck_id == deck_id:
+            self.selected_deck_id = self.decks[0].id
+        return True
+
+    @property
+    def profiles(self) -> list[Profile]:
+        return self.workspace.profiles
+
+    @profiles.setter
+    def profiles(self, value: list[Profile]) -> None:
+        self.workspace.profiles = value or [Profile()]
+
+    @property
+    def current_profile(self) -> int:
+        return self.workspace.current_profile
+
+    @current_profile.setter
+    def current_profile(self, value: int) -> None:
+        self.workspace.current_profile = value
+
+    @property
+    def screensaver(self) -> ScreenSaverSettings:
+        return self.workspace.screensaver
+
+    @screensaver.setter
+    def screensaver(self, value: ScreenSaverSettings) -> None:
+        self.workspace.screensaver = value
+
+    @property
+    def exit_display(self) -> ExitDisplaySettings:
+        return self.workspace.exit_display
+
+    @exit_display.setter
+    def exit_display(self, value: ExitDisplaySettings) -> None:
+        self.workspace.exit_display = value
+
+    @property
+    def brightness(self) -> int:
+        return self.workspace.brightness
+
+    @brightness.setter
+    def brightness(self, value: int) -> None:
+        self.workspace.brightness = value
 
     @property
     def profile(self) -> Profile:
@@ -929,6 +1094,111 @@ class Config:
     # ---------- persistence ----------
 
     @classmethod
+    def _workspace_from_dict(
+        cls,
+        raw: dict,
+        *,
+        fallback_id: str = PRIMARY_DECK_ID,
+        fallback_name: str = "Stream Deck",
+    ) -> DeckWorkspace:
+        if not isinstance(raw, dict):
+            raise ValueError("A deck workspace must be a JSON object")
+        if "profiles" in raw:
+            raw_profiles = raw["profiles"]
+            if not isinstance(raw_profiles, list):
+                raise ValueError("The profiles field must be a list")
+            profiles = [Profile.from_dict(p) for p in raw_profiles] or [Profile()]
+            current = cls._bounded_index(
+                raw.get("current_profile", 0), len(profiles)
+            )
+        else:
+            # Pre-profile configurations stored pages at the root. This also
+            # makes every historical portable bundle a valid first workspace.
+            raw_pages = raw.get("pages", [])
+            if not isinstance(raw_pages, list):
+                raise ValueError("The pages field must be a list")
+            pages = [Page.from_dict(p, i) for i, p in enumerate(raw_pages)] or [Page()]
+            profiles = [Profile(
+                name="General",
+                pages=pages,
+                current_page=cls._bounded_index(
+                    raw.get("current_page", 0), len(pages)
+                ),
+            )]
+            current = 0
+
+        raw_screensaver = raw.get("screensaver", {})
+        if not isinstance(raw_screensaver, dict):
+            raise ValueError("The screen saver settings must be a JSON object")
+        raw_exit_display = raw.get("exit_display", {})
+        if not isinstance(raw_exit_display, dict):
+            raise ValueError("The exit display settings must be a JSON object")
+        try:
+            screen_style = str(
+                raw_screensaver.get("style", DEFAULT_SCREENSAVER)
+            )
+            if screen_style not in SCREENSAVER_IDS:
+                screen_style = DEFAULT_SCREENSAVER
+            screensaver = ScreenSaverSettings(
+                enabled=(
+                    raw_screensaver.get("enabled", False)
+                    if isinstance(raw_screensaver.get("enabled", False), bool)
+                    else False
+                ),
+                style=screen_style,
+                idle_minutes=max(
+                    1,
+                    min(1440, int(raw_screensaver.get("idle_minutes", 5))),
+                ),
+                intensity=max(
+                    5,
+                    min(100, int(raw_screensaver.get("intensity", 35))),
+                ),
+            )
+            exit_mode = str(
+                raw_exit_display.get("mode", EXIT_DISPLAY_DEFAULT)
+            )
+            if exit_mode not in EXIT_DISPLAY_MODES:
+                exit_mode = EXIT_DISPLAY_DEFAULT
+            exit_display = ExitDisplaySettings(
+                mode=exit_mode,
+                image_path=str(raw_exit_display.get("image_path", "") or ""),
+            )
+            brightness = max(10, min(100, int(raw.get("brightness", 80))))
+            vendor_id = max(0, min(0xFFFF, int(raw.get("vendor_id", 0) or 0)))
+            product_id = max(0, min(0xFFFF, int(raw.get("product_id", 0) or 0)))
+            key_count = max(1, min(128, int(raw.get("key_count", 15) or 15)))
+            columns = max(1, min(key_count, int(raw.get("columns", 5) or 5)))
+            dial_count = max(0, min(16, int(raw.get("dial_count", 0) or 0)))
+            touch_width = max(0, min(8192, int(raw.get("touch_width", 0) or 0)))
+            touch_height = max(0, min(8192, int(raw.get("touch_height", 0) or 0)))
+        except (TypeError, ValueError) as error:
+            raise ValueError("A deck workspace contains an invalid number") from error
+
+        deck_id = str(raw.get("id", fallback_id) or fallback_id).strip()[:80]
+        if not deck_id:
+            deck_id = fallback_id
+        name = str(raw.get("name", fallback_name) or fallback_name).strip()[:120]
+        return DeckWorkspace(
+            id=deck_id,
+            name=name or fallback_name,
+            profiles=profiles,
+            current_profile=current,
+            screensaver=screensaver,
+            exit_display=exit_display,
+            brightness=brightness,
+            serial_number=str(raw.get("serial_number", "") or "").strip()[:200],
+            vendor_id=vendor_id,
+            product_id=product_id,
+            model=str(raw.get("model", "") or "").strip()[:160],
+            key_count=key_count,
+            columns=columns,
+            dial_count=dial_count,
+            touch_width=touch_width,
+            touch_height=touch_height,
+        )
+
+    @classmethod
     def load(cls) -> "Config":
         if not CONFIG_FILE.exists():
             return cls()
@@ -943,29 +1213,36 @@ class Config:
     def from_dict(cls, raw: dict) -> "Config":
         if not isinstance(raw, dict):
             raise ValueError("The configuration root must be a JSON object")
-        if "profiles" in raw:
-            raw_profiles = raw["profiles"]
-            if not isinstance(raw_profiles, list):
-                raise ValueError("The profiles field must be a list")
-            profiles = [Profile.from_dict(p) for p in raw_profiles] or [Profile()]
-            current = cls._bounded_index(
-                raw.get("current_profile", 0), len(profiles)
+        raw_decks = raw.get("decks")
+        if "decks" in raw and (
+            not isinstance(raw_decks, list) or not raw_decks
+        ):
+            raise ValueError("The decks field must be a non-empty list")
+        if isinstance(raw_decks, list):
+            requested_deck = str(raw.get("selected_deck_id", "") or "")
+            decks: list[DeckWorkspace] = []
+            seen_ids: set[str] = set()
+            for index, raw_deck in enumerate(raw_decks[:32]):
+                fallback_id = PRIMARY_DECK_ID if index == 0 else uuid.uuid4().hex
+                workspace = cls._workspace_from_dict(
+                    raw_deck,
+                    fallback_id=fallback_id,
+                    fallback_name=f"Stream Deck {index + 1}",
+                )
+                if workspace.id in seen_ids:
+                    workspace.id = uuid.uuid4().hex
+                seen_ids.add(workspace.id)
+                decks.append(workspace)
+            selected_deck_id = (
+                requested_deck
+                if requested_deck in seen_ids
+                else decks[0].id
             )
         else:
-            # Old format (pages at the top level): migrate to a single
-            # "General" profile so no configuration is lost.
-            raw_pages = raw.get("pages", [])
-            if not isinstance(raw_pages, list):
-                raise ValueError("The pages field must be a list")
-            pages = [Page.from_dict(p, i) for i, p in enumerate(raw_pages)] or [Page()]
-            profiles = [Profile(
-                name="General",
-                pages=pages,
-                current_page=cls._bounded_index(
-                    raw.get("current_page", 0), len(pages)
-                ),
-            )]
-            current = 0
+            # Version 5 and earlier describe one deck at the root. It becomes
+            # the primary workspace without changing a profile, page or key.
+            decks = [cls._workspace_from_dict(raw)]
+            selected_deck_id = decks[0].id
 
         raw_obs = raw.get("obs", {})
         if not isinstance(raw_obs, dict):
@@ -976,12 +1253,6 @@ class Config:
         raw_twitch = raw.get("twitch", {})
         if not isinstance(raw_twitch, dict):
             raise ValueError("The Twitch settings must be a JSON object")
-        raw_screensaver = raw.get("screensaver", {})
-        if not isinstance(raw_screensaver, dict):
-            raise ValueError("The screen saver settings must be a JSON object")
-        raw_exit_display = raw.get("exit_display", {})
-        if not isinstance(raw_exit_display, dict):
-            raise ValueError("The exit display settings must be a JSON object")
         raw_games = raw.get("games", {})
         if not isinstance(raw_games, dict):
             raise ValueError("The game settings must be a JSON object")
@@ -1062,36 +1333,6 @@ class Config:
                 base_url=str(
                     (raw.get("home_assistant") or {}).get("base_url", "") or ""
                 ).strip()[:MAX_URL_CHARS]
-            )
-            screen_style = str(
-                raw_screensaver.get("style", DEFAULT_SCREENSAVER)
-            )
-            if screen_style not in SCREENSAVER_IDS:
-                screen_style = DEFAULT_SCREENSAVER
-            screensaver = ScreenSaverSettings(
-                enabled=(
-                    raw_screensaver.get("enabled", False)
-                    if isinstance(raw_screensaver.get("enabled", False), bool)
-                    else False
-                ),
-                style=screen_style,
-                idle_minutes=max(
-                    1,
-                    min(1440, int(raw_screensaver.get("idle_minutes", 5))),
-                ),
-                intensity=max(
-                    5,
-                    min(100, int(raw_screensaver.get("intensity", 35))),
-                ),
-            )
-            exit_mode = str(
-                raw_exit_display.get("mode", EXIT_DISPLAY_DEFAULT)
-            )
-            if exit_mode not in EXIT_DISPLAY_MODES:
-                exit_mode = EXIT_DISPLAY_DEFAULT
-            exit_display = ExitDisplaySettings(
-                mode=exit_mode,
-                image_path=str(raw_exit_display.get("image_path", "") or ""),
             )
             def game_difficulty(field_name: str) -> str:
                 value = str(
@@ -1227,7 +1468,6 @@ class Config:
                 slot_high_scores=game_scores("slot_high_scores"),
                 arcade=arcade,
             )
-            brightness = max(10, min(100, int(raw.get("brightness", 80))))
             editor_width = max(MIN_EDITOR_WIDTH, min(MAX_EDITOR_WIDTH, int(
                 raw.get("editor_width", DEFAULT_EDITOR_WIDTH)
                 or DEFAULT_EDITOR_WIDTH
@@ -1238,16 +1478,13 @@ class Config:
         if close_action not in CLOSE_ACTIONS:
             close_action = DEFAULT_CLOSE_ACTION
         return cls(
-            profiles=profiles,
-            current_profile=current,
+            decks=decks,
+            selected_deck_id=selected_deck_id,
             obs=obs,
             ai=ai,
             twitch=twitch,
             home_assistant=home_assistant,
-            screensaver=screensaver,
-            exit_display=exit_display,
             games=games,
-            brightness=brightness,
             close_action=close_action,
             editor_width=editor_width,
             obs_password_needs_migration="password" in raw_obs,
@@ -1267,20 +1504,21 @@ class Config:
         return max(0, min(index, length - 1))
 
     def save(self) -> None:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        # back up the previous version before overwriting, so it can be recovered
-        # if a save leaves it broken (see config.json.bak)
-        if CONFIG_FILE.exists():
-            try:
-                shutil.copy2(CONFIG_FILE, BACKUP_FILE)
-            except Exception:
-                log.debug("Could not back up the configuration", exc_info=True)
-            self.rotate_backups()
-        self._write_json_file(
-            CONFIG_FILE,
-            self._serializable_dict(include_legacy_password=True),
-        )
-        log.debug("Configuration saved to %s", CONFIG_FILE)
+        with self._save_lock:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            # Back up the previous version before overwriting, so it can be
+            # recovered if a save leaves it broken (see config.json.bak).
+            if CONFIG_FILE.exists():
+                try:
+                    shutil.copy2(CONFIG_FILE, BACKUP_FILE)
+                except Exception:
+                    log.debug("Could not back up the configuration", exc_info=True)
+                self.rotate_backups()
+            self._write_json_file(
+                CONFIG_FILE,
+                self._serializable_dict(include_legacy_password=True),
+            )
+            log.debug("Configuration saved to %s", CONFIG_FILE)
 
     @staticmethod
     def backup_history() -> list[Path]:
@@ -1375,7 +1613,15 @@ class Config:
             when = None
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            profiles = raw.get("profiles") or []
+            raw_decks = raw.get("decks") or []
+            if raw_decks:
+                profiles = [
+                    profile
+                    for deck in raw_decks
+                    for profile in (deck.get("profiles") or [])
+                ]
+            else:
+                profiles = raw.get("profiles") or []
             pages = sum(len(p.get("pages") or []) for p in profiles)
             keys = sum(
                 len(page.get("keys") or {})
@@ -1412,16 +1658,13 @@ class Config:
         )
         self.rotate_backups(force=True)
         replacement.save()
-        self.profiles = replacement.profiles
-        self.current_profile = replacement.current_profile
+        self.decks = replacement.decks
+        self.selected_deck_id = replacement.selected_deck_id
         self.obs = replacement.obs
         self.ai = replacement.ai
         self.twitch = replacement.twitch
         self.home_assistant = replacement.home_assistant
-        self.screensaver = replacement.screensaver
-        self.exit_display = replacement.exit_display
         self.games = replacement.games
-        self.brightness = replacement.brightness
         self.close_action = replacement.close_action
         self.editor_width = replacement.editor_width
         return info
@@ -1461,6 +1704,20 @@ class Config:
             include_legacy_password and self.obs_password_needs_migration
         ):
             raw["obs"].pop("password", None)
+        # Keep a selected-workspace projection for version-5 tools which inspect
+        # config.json without loading it. Version 6 loaders always prefer
+        # `decks`; this projection is never an independent source of truth.
+        selected = next(
+            item for item in raw["decks"] if item["id"] == self.selected_deck_id
+        )
+        for field_name in (
+            "profiles",
+            "current_profile",
+            "screensaver",
+            "exit_display",
+            "brightness",
+        ):
+            raw[field_name] = copy.deepcopy(selected[field_name])
         return raw
 
     # ---------- portable import / export ----------
@@ -1533,56 +1790,83 @@ class Config:
         return total_audio_bytes
 
     def export_bundle(self, destination: Path) -> ExportResult:
-        """Write a portable archive with custom icons, audio and exit image."""
+        """Write a portable archive with custom icons, audio and exit images."""
         raw = self._serializable_dict()
         icon_files: dict[str, bytes] = {}
         missing_icons: set[str] = set()
         audio_files: dict[str, bytes] = {}
         missing_audio: set[str] = set()
         total_audio_bytes = 0
-        exit_image_file: tuple[str, bytes] | None = None
+        exit_image_files: dict[str, bytes] = {}
+        total_exit_image_bytes = 0
         missing_exit_image = False
 
-        for profile in raw["profiles"]:
-            for page in profile["pages"]:
-                # Folders carry their own keys, with their own icons and audio,
-                # so a bundle has to reach every nested key too; dials carry the
-                # same references from their own mapping.
-                entries = [
-                    *page["keys"].values(),
-                    *page.get("dials", {}).values(),
-                ]
-                for top_key in entries:
-                    for key in self._walk_raw_keys(top_key):
-                        self._bundle_key_icons(key, icon_files, missing_icons)
-                        total_audio_bytes = self._bundle_key_audio(
-                            key, audio_files, missing_audio, total_audio_bytes
-                        )
+        for raw_deck in raw["decks"]:
+            # Hardware bindings describe this computer, not the portable
+            # configuration. A different machine binds each workspace afresh.
+            raw_deck["serial_number"] = ""
+            raw_deck["vendor_id"] = 0
+            raw_deck["product_id"] = 0
+            for profile in raw_deck["profiles"]:
+                for page in profile["pages"]:
+                    # Folders carry their own keys, with their own icons and
+                    # audio, so a bundle has to reach every nested key too;
+                    # dials carry the same references from their own mapping.
+                    entries = [
+                        *page["keys"].values(),
+                        *page.get("dials", {}).values(),
+                    ]
+                    for top_key in entries:
+                        for key in self._walk_raw_keys(top_key):
+                            self._bundle_key_icons(key, icon_files, missing_icons)
+                            total_audio_bytes = self._bundle_key_audio(
+                                key, audio_files, missing_audio, total_audio_bytes
+                            )
 
-        exit_ref = str(
-            raw.get("exit_display", {}).get("image_path", "") or ""
-        )
-        if exit_ref:
-            try:
-                source = Path(exit_ref).expanduser()
-                if (
-                    not source.is_file()
-                    or source.stat().st_size > MAX_EXIT_IMAGE_BYTES
-                    or source.suffix.lower()
-                    not in SUPPORTED_EXIT_IMAGE_EXTENSIONS
-                ):
+            exit_ref = str(
+                raw_deck.get("exit_display", {}).get("image_path", "") or ""
+            )
+            if exit_ref:
+                try:
+                    source = Path(exit_ref).expanduser()
+                    if (
+                        not source.is_file()
+                        or source.stat().st_size > MAX_EXIT_IMAGE_BYTES
+                        or source.suffix.lower()
+                        not in SUPPORTED_EXIT_IMAGE_EXTENSIONS
+                    ):
+                        missing_exit_image = True
+                    else:
+                        data = source.read_bytes()
+                        digest = hashlib.sha256(data).hexdigest()
+                        suffix = source.suffix.lower()
+                        archive_name = f"exit-image/{digest}{suffix}"
+                        if archive_name not in exit_image_files:
+                            if (
+                                total_exit_image_bytes + len(data)
+                                > MAX_EXIT_IMAGE_BYTES
+                            ):
+                                missing_exit_image = True
+                                continue
+                            exit_image_files[archive_name] = data
+                            total_exit_image_bytes += len(data)
+                        raw_deck["exit_display"]["image_path"] = (
+                            f"{EXPORT_EXIT_IMAGE_PREFIX}{archive_name}"
+                        )
+                except OSError:
                     missing_exit_image = True
-                else:
-                    data = source.read_bytes()
-                    digest = hashlib.sha256(data).hexdigest()
-                    suffix = source.suffix.lower()
-                    archive_name = f"exit-image/{digest}{suffix}"
-                    exit_image_file = (archive_name, data)
-                    raw["exit_display"]["image_path"] = (
-                        f"{EXPORT_EXIT_IMAGE_PREFIX}{archive_name}"
-                    )
-            except OSError:
-                missing_exit_image = True
+
+        selected = next(
+            item for item in raw["decks"] if item["id"] == raw["selected_deck_id"]
+        )
+        for field_name in (
+            "profiles",
+            "current_profile",
+            "screensaver",
+            "exit_display",
+            "brightness",
+        ):
+            raw[field_name] = copy.deepcopy(selected[field_name])
 
         members: dict[str, bytes] = {
             EXPORT_MANIFEST_FILE: json.dumps(
@@ -1594,15 +1878,14 @@ class Config:
             **icon_files,
             **audio_files,
         }
-        if exit_image_file is not None:
-            members[exit_image_file[0]] = exit_image_file[1]
+        members.update(exit_image_files)
         self._write_bundle_archive(destination, members)
         return ExportResult(
             bundled_icons=len(icon_files),
             missing_icons=len(missing_icons),
             bundled_audio=len(audio_files),
             missing_audio=len(missing_audio),
-            bundled_exit_image=exit_image_file is not None,
+            bundled_exit_image=bool(exit_image_files),
             missing_exit_image=missing_exit_image,
         )
 
@@ -1635,9 +1918,11 @@ class Config:
             audio_payloads: dict[Path, bytes] = {}
             restored_members: dict[str, Path] = {}
             restored_audio_members: dict[str, Path] = {}
-            exit_image_payload: tuple[Path, bytes] | None = None
+            restored_exit_members: dict[str, Path] = {}
+            exit_image_payloads: dict[Path, bytes] = {}
             total_icon_bytes = 0
             total_audio_bytes = 0
+            total_exit_image_bytes = 0
 
             for key in replacement._key_configs():
                 for field_name in ("icon", "icon_off"):
@@ -1690,26 +1975,36 @@ class Config:
                     restored_audio_members[archive_name] = target
                     params[parameter] = str(target)
 
-            exit_ref = replacement.exit_display.image_path
-            if exit_ref.startswith(EXPORT_EXIT_IMAGE_PREFIX):
-                archive_name = exit_ref.removeprefix(
-                    EXPORT_EXIT_IMAGE_PREFIX
-                )
-                self._validate_exit_image_member(archive_name)
-                data = self._read_bundle_member(
-                    archive,
-                    archive_name,
-                    MAX_EXIT_IMAGE_BYTES,
-                )
-                suffix = PurePosixPath(archive_name).suffix.lower()
-                digest = hashlib.sha256(data).hexdigest()
-                target = (
-                    CONFIG_DIR
-                    / "imported-exit-images"
-                    / f"{digest}{suffix}"
-                )
-                exit_image_payload = (target, data)
-                replacement.exit_display.image_path = str(target)
+            for workspace in replacement.decks:
+                exit_ref = workspace.exit_display.image_path
+                if exit_ref.startswith(EXPORT_EXIT_IMAGE_PREFIX):
+                    archive_name = exit_ref.removeprefix(
+                        EXPORT_EXIT_IMAGE_PREFIX
+                    )
+                    if archive_name in restored_exit_members:
+                        workspace.exit_display.image_path = str(
+                            restored_exit_members[archive_name]
+                        )
+                        continue
+                    self._validate_exit_image_member(archive_name)
+                    data = self._read_bundle_member(
+                        archive,
+                        archive_name,
+                        MAX_EXIT_IMAGE_BYTES,
+                    )
+                    total_exit_image_bytes += len(data)
+                    if total_exit_image_bytes > MAX_EXIT_IMAGE_BYTES:
+                        raise ValueError("The exported exit images are too large")
+                    suffix = PurePosixPath(archive_name).suffix.lower()
+                    digest = hashlib.sha256(data).hexdigest()
+                    target = (
+                        CONFIG_DIR
+                        / "imported-exit-images"
+                        / f"{digest}{suffix}"
+                    )
+                    exit_image_payloads[target] = data
+                    restored_exit_members[archive_name] = target
+                    workspace.exit_display.image_path = str(target)
 
         for target, data in icon_payloads.items():
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -1717,8 +2012,7 @@ class Config:
         for target, data in audio_payloads.items():
             target.parent.mkdir(parents=True, exist_ok=True)
             self._write_imported_file(target, data)
-        if exit_image_payload is not None:
-            target, data = exit_image_payload
+        for target, data in exit_image_payloads.items():
             target.parent.mkdir(parents=True, exist_ok=True)
             self._write_imported_file(target, data)
 
@@ -1727,8 +2021,8 @@ class Config:
         # interval says.
         self.rotate_backups(force=True)
         replacement.save()
-        self.profiles = replacement.profiles
-        self.current_profile = replacement.current_profile
+        self.decks = replacement.decks
+        self.selected_deck_id = replacement.selected_deck_id
         self.obs = replacement.obs
         self.ai = replacement.ai
         # The Client ID travels, the tokens never do: they live in this
@@ -1736,22 +2030,23 @@ class Config:
         # its own account, exactly as it has to enter its own OBS password.
         self.twitch = replacement.twitch
         self.home_assistant = replacement.home_assistant
-        self.screensaver = replacement.screensaver
-        self.exit_display = replacement.exit_display
         self.games = replacement.games
-        self.brightness = replacement.brightness
         self.close_action = replacement.close_action
         self.editor_width = replacement.editor_width
         self.obs_password_needs_migration = (
             replacement.obs_password_needs_migration
         )
         return ImportResult(
-            profiles=len(self.profiles),
-            pages=sum(len(profile.pages) for profile in self.profiles),
+            profiles=sum(len(workspace.profiles) for workspace in self.decks),
+            pages=sum(
+                len(profile.pages)
+                for workspace in self.decks
+                for profile in workspace.profiles
+            ),
             keys=sum(1 for _ in self._key_configs()),
             restored_icons=len(icon_payloads),
             restored_audio=len(audio_payloads),
-            restored_exit_image=exit_image_payload is not None,
+            restored_exit_image=bool(exit_image_payloads),
         )
 
     # ---------- portable single-key import / export ----------
@@ -1881,14 +2176,15 @@ class Config:
         )
 
     def _key_configs(self):
-        for profile in self.profiles:
-            for page in profile.pages:
-                for key in page.keys.values():
-                    yield from self._walk_keys(key)
-                # Dials hold actions and reference icons and audio exactly as
-                # keys do, so every bundle and migration has to reach them too.
-                for dial in page.dials.values():
-                    yield from self._walk_keys(dial)
+        for workspace in self.decks:
+            for profile in workspace.profiles:
+                for page in profile.pages:
+                    for key in page.keys.values():
+                        yield from self._walk_keys(key)
+                    # Dials hold actions and reference icons and audio exactly as
+                    # keys do, so every bundle and migration has to reach them too.
+                    for dial in page.dials.values():
+                        yield from self._walk_keys(dial)
 
     @classmethod
     def _walk_keys(cls, key: KeyConfig):
@@ -2058,3 +2354,90 @@ class Config:
         if not isinstance(value, dict):
             raise ValueError(f"The exported file {name} must contain a JSON object")
         return value
+
+
+class DeckConfigView:
+    """A fixed workspace view used by one device controller.
+
+    The root Config follows the deck selected in the UI for backwards-compatible
+    UI code. Controllers must never follow that selection: a physical press on
+    deck A must continue to use deck A while the editor is displaying deck B.
+    """
+
+    _LOCAL_FIELDS = frozenset({
+        "profiles",
+        "current_profile",
+        "screensaver",
+        "exit_display",
+        "brightness",
+    })
+
+    def __init__(self, root: Config, deck_id: str):
+        object.__setattr__(self, "root", root)
+        object.__setattr__(self, "deck_id", deck_id)
+
+    @property
+    def workspace(self) -> DeckWorkspace:
+        return self.root.workspace_by_id(self.deck_id)
+
+    @property
+    def profiles(self) -> list[Profile]:
+        return self.workspace.profiles
+
+    @profiles.setter
+    def profiles(self, value: list[Profile]) -> None:
+        self.workspace.profiles = value or [Profile()]
+
+    @property
+    def current_profile(self) -> int:
+        return self.workspace.current_profile
+
+    @current_profile.setter
+    def current_profile(self, value: int) -> None:
+        self.workspace.current_profile = value
+
+    @property
+    def profile(self) -> Profile:
+        return self.workspace.profile
+
+    @property
+    def pages(self) -> list[Page]:
+        return self.workspace.pages
+
+    @property
+    def current_page(self) -> int:
+        return self.workspace.current_page
+
+    @current_page.setter
+    def current_page(self, value: int) -> None:
+        self.workspace.current_page = value
+
+    @property
+    def screensaver(self) -> ScreenSaverSettings:
+        return self.workspace.screensaver
+
+    @screensaver.setter
+    def screensaver(self, value: ScreenSaverSettings) -> None:
+        self.workspace.screensaver = value
+
+    @property
+    def exit_display(self) -> ExitDisplaySettings:
+        return self.workspace.exit_display
+
+    @exit_display.setter
+    def exit_display(self, value: ExitDisplaySettings) -> None:
+        self.workspace.exit_display = value
+
+    @property
+    def brightness(self) -> int:
+        return self.workspace.brightness
+
+    @brightness.setter
+    def brightness(self, value: int) -> None:
+        self.workspace.brightness = value
+
+    def save(self) -> None:
+        self.root.save()
+
+    def __getattr__(self, name: str):
+        return getattr(self.root, name)

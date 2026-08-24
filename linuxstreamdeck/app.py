@@ -23,6 +23,7 @@ from .core.config import (  # noqa: E402
     EXIT_DISPLAY_MODES,
     SCREENSAVER_IDS,
     Config,
+    DeckWorkspace,
 )
 from .core.controller import DeckController  # noqa: E402
 from .core.events import EventBus  # noqa: E402
@@ -35,6 +36,7 @@ from .core.secrets import (  # noqa: E402
 )
 from .core.starter import is_first_run  # noqa: E402
 from .device.manager import DeckManager  # noqa: E402
+from .device.fleet import DeckFleet  # noqa: E402
 from .games.arcade_audio import ArcadeSoundPlayer  # noqa: E402
 from .games.challenges import ChallengeService  # noqa: E402
 from .games.economy import ArcadeEconomy  # noqa: E402
@@ -77,7 +79,10 @@ class LinuxStreamDeckApp:
         self._arcade_started = False
         self._arcade_game_active = False
         self._arcade_obs_active = False
+        self._obs_outputs_active = False
         self._arcade_alerts: list[dict] = []
+        self._decks: dict[str, DeckManager] = {}
+        self._controllers: dict[str, DeckController] = {}
 
         # Asked before loading, which is what creates the file: a first run is
         # the one moment an empty deck is worth offering to fill.
@@ -116,45 +121,141 @@ class LinuxStreamDeckApp:
             store=self.ha_tokens,
             base_url=self.config.home_assistant.base_url,
         )
-        screen = self.config.screensaver
-        exit_display = self.config.exit_display
-        self.deck = DeckManager(
+        self.bus.subscribe("obs.outputs", self._sync_obs_screensaver_policy)
+        self.fleet = DeckFleet(
             self.bus,
-            brightness=self.config.brightness,
+            self.config,
+            self._build_deck_runtime,
+        )
+        for workspace in tuple(self.config.decks):
+            self.fleet.endpoint(workspace.id)
+        self.bus.subscribe("game.settings", self._save_game_settings)
+        # A state that changed while nobody was looking repaints the deck at
+        # once, rather than waiting out the live loop's interval. Wired after
+        # the controller exists, and only fires on a real change.
+        self.home_assistant.on_change = self.refresh_all_decks
+        # The live event feed. It only reaches the deck through the
+        # controller's attention runtime, so nothing here knows about keys.
+        self.events = EventSubSession(
+            self.twitch, self.bus, self._add_twitch_attention
+        )
+
+    @property
+    def deck(self) -> DeckManager:
+        return self._decks[self.config.selected_deck_id]
+
+    @property
+    def controller(self) -> DeckController:
+        return self._controllers[self.config.selected_deck_id]
+
+    def controller_for(self, deck_id: str) -> DeckController | None:
+        return self._controllers.get(deck_id)
+
+    def _build_deck_runtime(self, workspace: DeckWorkspace) -> DeckManager:
+        existing = self._decks.get(workspace.id)
+        if existing is not None:
+            return existing
+        screen = workspace.screensaver
+        exit_display = workspace.exit_display
+        deck = DeckManager(
+            self.bus,
+            brightness=workspace.brightness,
             screensaver_enabled=screen.enabled,
             screensaver_style=screen.style,
             screensaver_idle_minutes=screen.idle_minutes,
             screensaver_intensity=screen.intensity,
             exit_display_mode=exit_display.mode,
             exit_display_image=exit_display.image_path,
+            deck_id=workspace.id,
+            enumerate_devices=False,
+            reconnect_callback=self._wake_fleet,
         )
-        self.bus.subscribe("obs.outputs", self._sync_obs_screensaver_policy)
-        self.controller = DeckController(
-            self.config, self.bus, self.obs, self.deck, twitch=self.twitch,
+        # Remembered geometry makes the virtual deck faithful before the
+        # physical device is plugged in during this session.
+        deck.key_count = workspace.key_count
+        deck.columns = workspace.columns
+        deck.dial_count = workspace.dial_count
+        if workspace.touch_width and workspace.touch_height:
+            deck.touch_size = (workspace.touch_width, workspace.touch_height)
+        controller = DeckController(
+            self.config.view(workspace.id),
+            self.bus,
+            self.obs,
+            deck,
+            twitch=self.twitch,
             home_assistant=self.home_assistant,
             twitch_categories=self.twitch_categories,
             arcade_economy=self.arcade,
             arcade_sound=self.arcade_sound.play,
         )
-        self.bus.subscribe("game.settings", self._save_game_settings)
-        # A state that changed while nobody was looking repaints the deck at
-        # once, rather than waiting out the live loop's interval. Wired after
-        # the controller exists, and only fires on a real change.
-        self.home_assistant.on_change = self.controller.refresh
-        # The live event feed. It only reaches the deck through the
-        # controller's attention runtime, so nothing here knows about keys.
-        self.events = EventSubSession(
-            self.twitch, self.bus, self.controller.attention.add
+        self._decks[workspace.id] = deck
+        self._controllers[workspace.id] = controller
+        deck.set_screensaver_suppressed(self._obs_outputs_active)
+        return deck
+
+    def _wake_fleet(self) -> None:
+        fleet = getattr(self, "fleet", None)
+        if fleet is not None:
+            fleet.wake()
+
+    def refresh_all_decks(self) -> None:
+        for controller in tuple(self._controllers.values()):
+            controller.refresh()
+
+    def _add_twitch_attention(self, alert) -> None:
+        for controller in tuple(self._controllers.values()):
+            controller.attention.add(alert)
+
+    def _rebuild_deck_runtimes(self) -> None:
+        """Rebind controllers after a full import or backup restoration."""
+        for controller in tuple(self._controllers.values()):
+            controller.shutdown()
+        self.fleet.stop()
+        self._controllers.clear()
+        self._decks.clear()
+        self.fleet = DeckFleet(
+            self.bus,
+            self.config,
+            self._build_deck_runtime,
         )
+        for workspace in tuple(self.config.decks):
+            self.fleet.endpoint(workspace.id)
+        self.arcade.adopt(self.config.games.arcade)
+        self.home_assistant.configure(self.config.home_assistant.base_url)
+        self.twitch_categories.configuration_changed()
+        cfg = self.config.obs
+        self.obs.configure(cfg.host, cfg.port, cfg.password)
+        if self._obs_started:
+            self.obs.reconnect_now()
+        if self.window is not None and not self._shutting_down:
+            self.fleet.start()
+            self.refresh_all_decks()
+        self.bus.emit(
+            "configuration.replaced",
+            deck_id=self.config.selected_deck_id,
+        )
+
+    def import_configuration(self, source):
+        result = self.config.import_bundle(source)
+        self._rebuild_deck_runtimes()
+        return result
+
+    def restore_configuration(self, path):
+        info = self.config.restore_backup(path)
+        self._rebuild_deck_runtimes()
+        return info
 
     def run(self, argv) -> int:
         return self.gtk_app.run(argv)
 
     def _sync_obs_screensaver_policy(self, _topic, _data) -> None:
         """Keep automatic screen saving out of an active OBS session."""
-        self.deck.set_screensaver_suppressed(
-            bool(_data["recording"] or _data["streaming"])
-        )
+        output_active = bool(_data["recording"] or _data["streaming"])
+        self._obs_outputs_active = output_active
+        decks = getattr(self, "_decks", None)
+        active_decks = tuple(decks.values()) if decks is not None else (self.deck,)
+        for deck in active_decks:
+            deck.set_screensaver_suppressed(output_active)
         self._arcade_obs_active = bool(
             _data["recording"] or _data["streaming"]
         )
@@ -163,13 +264,16 @@ class LinuxStreamDeckApp:
             flush()
 
     def _on_arcade_game_state(self, _topic, data: dict) -> None:
-        self._arcade_game_active = bool(data.get("active"))
+        self._arcade_game_active = any(
+            controller.games.active
+            for controller in tuple(self._controllers.values())
+        )
         self._flush_arcade_alerts()
 
     def _on_game_request(self, _topic, data: dict) -> None:
         game_id = str(data.get("game") or "")
         if game_id:
-            self.request_game(game_id)
+            self.request_game(game_id, deck_id=str(data.get("deck_id") or ""))
 
     def _on_arcade_refill(self, _topic, data: dict) -> None:
         amount = int(data.get("amount") or 0)
@@ -230,7 +334,8 @@ class LinuxStreamDeckApp:
             if alert.get("sound"):
                 self.arcade_sound.play_refill()
             if alert.get("visual"):
-                self.controller.show_arcade_flash()
+                for controller in tuple(self._controllers.values()):
+                    controller.show_arcade_flash()
 
     def _arcade_tick(self) -> bool:
         if self._shutting_down:
@@ -262,8 +367,8 @@ class LinuxStreamDeckApp:
 
             self.window = MainWindow(self)
             self._start_tray()
-            self.deck.start()
-            self.controller.refresh()
+            self.fleet.start()
+            self.refresh_all_decks()
             self._load_obs_password()
             # Reads the keyring on its own worker, so a locked collection
             # cannot delay the window appearing.
@@ -306,12 +411,22 @@ class LinuxStreamDeckApp:
         if self.tray is not None:
             self.tray.stop()
             self.tray = None
-        self.controller.shutdown()
+        controllers = getattr(self, "_controllers", None)
+        if controllers is None:
+            active_controllers = (self.controller,)
+        else:
+            active_controllers = tuple(controllers.values())
+        for controller in active_controllers:
+            controller.shutdown()
         arcade_sound = getattr(self, "arcade_sound", None)
         if arcade_sound is not None:
             arcade_sound.shutdown()
         self.twitch_categories.stop()
-        self.deck.stop()
+        fleet = getattr(self, "fleet", None)
+        if fleet is not None:
+            fleet.stop()
+        else:
+            self.deck.stop()
         self.obs.stop()
         # The event session before the client it makes requests through, for
         # the same reason the deck stops before OBS: nothing may be left
@@ -343,9 +458,9 @@ class LinuxStreamDeckApp:
             on_select_profile=self.select_profile,
             profiles=self._tray_profiles,
             on_start_game=self.request_game,
-            on_stop_game=self.controller.stop_game,
-            game_active=lambda: self.controller.games.active,
-            game_name=lambda: self.controller.games.game_name,
+            on_stop_game=self.stop_active_game,
+            game_active=lambda: self.active_game_controller is not None,
+            game_name=self.active_game_name,
             arcade_balance=lambda: self.arcade.balance,
             unlocked_games=lambda: tuple(self.config.games.arcade.unlocked_games),
             on_arcade_settings=self.open_arcade_settings,
@@ -392,12 +507,103 @@ class LinuxStreamDeckApp:
         else:
             self.controller.set_profile(index)
 
-    def request_game(self, game_id: str = "mole_smash") -> None:
+    def select_deck(self, deck_id: str) -> bool:
+        """Select which independent workspace the window and tray edit."""
+        if deck_id == self.config.selected_deck_id:
+            return True
+        if deck_id not in self._controllers:
+            return False
+        self.config.selected_deck_id = deck_id
+        self.config.save()
+        workspace = self.config.workspace
+        self.bus.emit(
+            "deck.selection_changed",
+            deck_id=deck_id,
+            name=workspace.name,
+        )
+        if self.tray is not None:
+            self.tray.refresh()
+        return True
+
+    def rename_selected_deck(self, name: str) -> bool:
+        name = str(name or "").strip()[:120]
+        if not name:
+            return False
+        self.config.workspace.name = name
+        self.config.save()
+        self.bus.emit(
+            "deck.list_changed",
+            deck_id=self.config.selected_deck_id,
+        )
+        return True
+
+    def forget_selected_deck(self) -> bool:
+        deck_id = self.config.selected_deck_id
+        deck = self._decks[deck_id]
+        if deck.connected or len(self.config.decks) <= 1:
+            return False
+        controller = self._controllers.pop(deck_id)
+        controller.shutdown()
+        self._decks.pop(deck_id, None)
+        self.fleet.remove_endpoint(deck_id)
+        if not self.config.remove_workspace(deck_id):
+            return False
+        self.config.save()
+        self.bus.emit(
+            "deck.workspace_removed",
+            deck_id=deck_id,
+            selected_deck_id=self.config.selected_deck_id,
+        )
+        return True
+
+    @property
+    def active_game_controller(self) -> DeckController | None:
+        return next(
+            (
+                controller
+                for controller in tuple(self._controllers.values())
+                if controller.games.active
+            ),
+            None,
+        )
+
+    def stop_active_game(self) -> bool:
+        controller = self.active_game_controller
+        return controller.stop_game() if controller is not None else False
+
+    def active_game_name(self) -> str:
+        controller = self.active_game_controller
+        return controller.games.game_name if controller is not None else ""
+
+    def request_game(
+        self,
+        game_id: str = "mole_smash",
+        *,
+        deck_id: str = "",
+    ) -> None:
         """Start a game through the window's unsaved-key guard."""
-        if self.window is None:
-            self.controller.start_game(game_id)
+        target = self.controller_for(deck_id) if deck_id else self.controller
+        if target is None:
             return
-        self.window.request_game(game_id)
+        active = self.active_game_controller
+        if active is not None and active is not target:
+            self.bus.emit(
+                "status",
+                text=(
+                    f"Stop {active.games.game_name} on its Stream Deck before "
+                    "starting another game"
+                ),
+            )
+            return
+        if self.window is None:
+            target.start_game(game_id)
+            return
+        # The visible window edits the selected target. A scoped request from a
+        # game remains on its own deck and does not silently switch the editor.
+        if target is self.controller:
+            self.window.request_game(game_id)
+        else:
+            target.start_game(game_id)
 
     def open_arcade_settings(self) -> None:
         """Show Arcade progress from either the window or status icon."""
@@ -548,7 +754,9 @@ class LinuxStreamDeckApp:
         )
         exit_cfg.image_path = str(exit_display_image or "")
         self.config.save()
-        self.bus.emit("configuration.changed")
+        self.bus.emit(
+            "configuration.changed", deck_id=self.config.selected_deck_id
+        )
         self.deck.configure_screensaver(
             cfg.enabled,
             cfg.style,

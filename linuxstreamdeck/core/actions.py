@@ -118,14 +118,16 @@ class ActionContext:
         controller,
         bus,
         cancellation: Event | None = None,
-        key: tuple[int, int, int] | None = None,
+        key: tuple | None = None,
+        deck_id: str = "primary",
         twitch=None,
         home_assistant=None,
     ):
         self.obs = obs                # linuxstreamdeck.obs.client.OBSClient
         self.controller = controller  # linuxstreamdeck.core.controller.DeckController
         self.bus = bus
-        self.key = key                # (profile, page, key), when key-specific
+        self.key = key                # opaque device-scoped RuntimeKey
+        self.deck_id = str(deck_id or "primary")
         self.twitch = twitch          # linuxstreamdeck.twitch.client.TwitchClient
         self.home_assistant = home_assistant   # core.homeassistant client
         self._cancellation = cancellation
@@ -145,17 +147,18 @@ class ActionContext:
             "bus": self.bus,
             "cancellation": self._cancellation,
             "key": self.key,
+            "deck_id": self.deck_id,
             "twitch": self.twitch,
             "home_assistant": self.home_assistant,
         }
         parts.update(overrides)
         return ActionContext(**parts)
 
-    def for_key(self, key: tuple[int, int, int]) -> "ActionContext":
+    def for_key(self, key: tuple) -> "ActionContext":
         return self.derive(key=key)
 
     def for_run(
-        self, key: tuple[int, int, int] | None, cancellation: Event | None
+        self, key: tuple | None, cancellation: Event | None
     ) -> "ActionContext":
         """The context one invocation of a key runs under."""
         return self.derive(key=key, cancellation=cancellation)

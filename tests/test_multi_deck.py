@@ -1,16 +1,18 @@
-"""Only the first Stream Deck is used, and that is now said out loud.
-
-`_try_open()` enumerates every device and keeps the first. Dropping the rest
-without a word was indistinguishable from a second deck that had failed, so the
-limitation is reported. It must not become status-bar noise: the scan runs every
-few seconds for as long as nothing is connected.
-"""
+"""Multi-device discovery, identity, scoping and adaptive geometry."""
 
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
 
-from linuxstreamdeck.core.events import EventBus
+from linuxstreamdeck.core.config import EXPORT_CONFIG_FILE, Config
+from linuxstreamdeck.core.controller import DeckController
+from linuxstreamdeck.core.events import EventBus, ScopedEventBus
+from linuxstreamdeck.device.fleet import DeckFleet
 from linuxstreamdeck.device.manager import (
     OPEN_FAILURES_BEFORE_WARNING,
     DeckManager,
@@ -31,11 +33,15 @@ class FakeDevice:
         kind: str = "Stream Deck Original V2",
         layout: tuple[int, int] = (3, 5),
         visual: bool = True,
+        serial: str = "SERIAL-A",
     ) -> None:
         self._path = path
         self._kind = kind
         self._layout = layout
         self._visual = visual
+        self._serial = serial
+        self.opened = False
+        self.present = True
 
     def id(self) -> str:
         return self._path
@@ -49,6 +55,24 @@ class FakeDevice:
     def is_visual(self) -> bool:
         return self._visual
 
+    def open(self) -> None:
+        self.opened = True
+
+    def close(self) -> None:
+        self.opened = False
+
+    def connected(self) -> bool:
+        return self.present
+
+    def get_serial_number(self) -> str:
+        return self._serial
+
+    def vendor_id(self) -> int:
+        return 0x0FD9
+
+    def product_id(self) -> int:
+        return 0x006D
+
 
 class SilentDevice(FakeDevice):
     """A device whose driver answers nothing useful before it is opened."""
@@ -60,75 +84,311 @@ class SilentDevice(FakeDevice):
         raise RuntimeError("not open")
 
 
-class ExtraDeviceNoticeTests(unittest.TestCase):
+class FakeEndpoint:
+    def __init__(self, workspace) -> None:
+        self.deck_id = workspace.id
+        self.connected = False
+        self.reconnect_requested = False
+        self.key_count = 15
+        self.columns = 5
+        self.dial_count = 0
+        self.touch_size = (800, 100)
+        self.device = None
+        self.attachments = 0
+        self.stop_requested = False
+        self.stopped = False
+
+    def start(self) -> None:
+        pass
+
+    def attach_device(self, device, *, already_open=False) -> bool:
+        self.device = device
+        self.connected = True
+        self.attachments += 1
+        return True
+
+    def alive(self) -> bool:
+        return bool(self.device and self.device.present)
+
+    def detach_device(self, *, emit=True) -> None:
+        if self.device is not None:
+            self.device.close()
+        self.device = None
+        self.connected = False
+        self.reconnect_requested = False
+
+    def request_stop(self) -> None:
+        self.stop_requested = True
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+class FleetDiscoveryTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.messages: list[str] = []
-        bus = EventBus()
-        bus.subscribe("status", lambda _t, d: self.messages.append(d["text"]))
-        self.manager = DeckManager(bus)
+        self.bus = EventBus()
+        self.config = Config()
+        self.endpoints = {}
 
-    def _report(self, *devices) -> None:
-        self.manager._report_extra_devices(list(devices))
+        def build(workspace):
+            endpoint = FakeEndpoint(workspace)
+            self.endpoints[workspace.id] = endpoint
+            return endpoint
 
-    def test_one_deck_says_nothing(self) -> None:
-        self._report(FakeDevice("/dev/a"))
-        self.assertEqual(self.messages, [])
+        self.fleet = DeckFleet(self.bus, self.config, build)
 
-    def test_no_deck_says_nothing(self) -> None:
-        self._report()
-        self.assertEqual(self.messages, [])
+    def test_every_enumerated_deck_gets_an_independent_workspace(self) -> None:
+        self.fleet._scan_once([
+            FakeDevice("/dev/a", serial="A"),
+            FakeDevice("/dev/b", "Stream Deck XL", (4, 8), serial="B"),
+        ])
 
-    def test_two_decks_are_reported_once(self) -> None:
-        self._report(FakeDevice("/dev/a"), FakeDevice("/dev/b"))
+        self.assertEqual(len(self.config.decks), 2)
+        self.assertEqual(
+            {workspace.serial_number for workspace in self.config.decks},
+            {"A", "B"},
+        )
+        self.assertTrue(all(endpoint.connected for endpoint in self.endpoints.values()))
 
-        self.assertEqual(len(self.messages), 1)
-        self.assertIn("2 Stream Decks found", self.messages[0])
-        self.assertIn("Only the first", self.messages[0])
+    def test_a_serial_reconnects_to_the_same_workspace_on_a_new_path(self) -> None:
+        first = FakeDevice("/dev/a", serial="A")
+        self.fleet._scan_once([first])
+        workspace_id = self.config.decks[0].id
+        first.present = False
 
-    def test_the_notice_names_the_deck_that_is_actually_used(self) -> None:
-        self._report(
-            FakeDevice("/dev/a", "Stream Deck XL"),
-            FakeDevice("/dev/b", "Stream Deck Mini"),
+        replacement = FakeDevice("/dev/new-path", serial="A")
+        self.fleet._scan_once([replacement])
+
+        self.assertEqual(len(self.config.decks), 1)
+        self.assertIs(self.endpoints[workspace_id].device, replacement)
+        self.assertEqual(self.endpoints[workspace_id].attachments, 2)
+
+    def test_rescanning_does_not_open_an_owned_path_twice(self) -> None:
+        device = FakeDevice("/dev/a", serial="A")
+        self.fleet._scan_once([device])
+        endpoint = next(iter(self.endpoints.values()))
+
+        self.fleet._scan_once([device])
+
+        self.assertEqual(endpoint.attachments, 1)
+
+    def test_portable_workspaces_prefer_their_remembered_device_model(self) -> None:
+        mini = self.config.workspace
+        mini.name = "Travel controls"
+        mini.model = "Stream Deck Mini"
+        xl = self.config.add_workspace("Studio controls")
+        xl.model = "Stream Deck XL"
+
+        self.fleet._scan_once([
+            FakeDevice(
+                "/dev/xl",
+                "Stream Deck XL",
+                (4, 8),
+                serial="XL-SERIAL",
+            )
+        ])
+
+        self.assertEqual(xl.serial_number, "XL-SERIAL")
+        self.assertEqual(mini.serial_number, "")
+        self.assertTrue(self.endpoints[xl.id].connected)
+
+    def test_an_endpoint_start_is_idempotent_before_and_after_assignment(self) -> None:
+        manager = DeckManager(
+            EventBus(), deck_id="endpoint", enumerate_devices=False
+        )
+        manager.start()
+        first_thread = manager._screensaver_thread
+        try:
+            manager.start()
+            self.assertIs(manager._screensaver_thread, first_thread)
+        finally:
+            manager.stop()
+
+    def test_fleet_shutdown_cancels_every_endpoint_before_stopping_it(self) -> None:
+        second = self.config.add_workspace("Second")
+        endpoints = (
+            self.fleet.endpoint(self.config.workspace.id),
+            self.fleet.endpoint(second.id),
         )
 
-        self.assertIn("Stream Deck XL", self.messages[0])
-        self.assertNotIn("Mini", self.messages[0])
+        self.fleet.stop()
 
-    def test_rescanning_the_same_decks_does_not_repeat_it(self) -> None:
-        """The scan loop runs every few seconds while nothing is connected."""
-        for _ in range(5):
-            self._report(FakeDevice("/dev/a"), FakeDevice("/dev/b"))
+        self.assertTrue(all(item.stop_requested for item in endpoints))
+        self.assertTrue(all(item.stopped for item in endpoints))
 
-        self.assertEqual(len(self.messages), 1)
 
-    def test_the_order_devices_are_enumerated_in_does_not_repeat_it(self) -> None:
-        self._report(FakeDevice("/dev/a"), FakeDevice("/dev/b"))
-        self._report(FakeDevice("/dev/b"), FakeDevice("/dev/a"))
-
-        self.assertEqual(len(self.messages), 1)
-
-    def test_plugging_in_another_deck_reports_again(self) -> None:
-        self._report(FakeDevice("/dev/a"), FakeDevice("/dev/b"))
-        self._report(
-            FakeDevice("/dev/a"), FakeDevice("/dev/b"), FakeDevice("/dev/c")
+class ScopedEventTests(unittest.TestCase):
+    def test_physical_input_only_reaches_its_own_runtime(self) -> None:
+        root = EventBus()
+        seen = []
+        ScopedEventBus(root, "a").subscribe(
+            "deck.key", lambda _t, _d: seen.append("a")
+        )
+        ScopedEventBus(root, "b").subscribe(
+            "deck.key", lambda _t, _d: seen.append("b")
         )
 
-        self.assertEqual(len(self.messages), 2)
-        self.assertIn("3 Stream Decks found", self.messages[1])
+        root.emit("deck.key", deck_id="b", index=1, pressed=True)
 
-    def test_unplugging_back_to_one_arms_the_notice_again(self) -> None:
-        self._report(FakeDevice("/dev/a"), FakeDevice("/dev/b"))
-        self._report(FakeDevice("/dev/a"))
-        self._report(FakeDevice("/dev/a"), FakeDevice("/dev/b"))
+        self.assertEqual(seen, ["b"])
 
-        self.assertEqual(len(self.messages), 2)
+    def test_runtime_output_is_tagged_with_its_deck(self) -> None:
+        root = EventBus()
+        payloads = []
+        root.subscribe("ui.key_image", lambda _t, data: payloads.append(data))
 
-    def test_a_device_that_answers_nothing_is_still_reported(self) -> None:
-        """Naming it must never be what stops the warning being given."""
-        self._report(SilentDevice("/dev/a"), SilentDevice("/dev/b"))
+        ScopedEventBus(root, "deck-a").emit("ui.key_image", index=2, png=b"x")
 
-        self.assertEqual(len(self.messages), 1)
-        self.assertIn("Stream Deck", self.messages[0])
+        self.assertEqual(payloads[0]["deck_id"], "deck-a")
+
+    def test_a_local_event_without_identity_reaches_no_device(self) -> None:
+        root = EventBus()
+        seen = []
+        ScopedEventBus(root, "a").subscribe(
+            "deck.key", lambda _t, _d: seen.append("a")
+        )
+        ScopedEventBus(root, "b").subscribe(
+            "deck.key", lambda _t, _d: seen.append("b")
+        )
+
+        root.emit("deck.key", index=1, pressed=True)
+
+        self.assertEqual(seen, [])
+
+    def test_two_real_controllers_do_not_handle_each_others_press(self) -> None:
+        class Deck:
+            screensaver_active = False
+            key_count = 15
+            columns = 5
+            image_size = (72, 72)
+            dial_count = 0
+
+            def __init__(self, deck_id):
+                self.deck_id = deck_id
+
+            def record_activity(self):
+                return False
+
+            def set_key_image(self, *_args):
+                pass
+
+            def set_screensaver_suppressed(self, *_args, **_kwargs):
+                pass
+
+        root = EventBus()
+        config = Config()
+        second = config.add_workspace("Second")
+        obs = SimpleNamespace(connected=False)
+        first_controller = DeckController(
+            config.view("primary"), root, obs, Deck("primary")
+        )
+        second_controller = DeckController(
+            config.view(second.id), root, obs, Deck(second.id)
+        )
+        seen = []
+        first_controller.key_down = lambda index: seen.append(("first", index))
+        second_controller.key_down = lambda index: seen.append(("second", index))
+        try:
+            root.emit("deck.key", deck_id=second.id, index=4, pressed=True)
+        finally:
+            first_controller.shutdown()
+            second_controller.shutdown()
+
+        self.assertEqual(seen, [("second", 4)])
+
+
+class WorkspaceConfigurationTests(unittest.TestCase):
+    def test_a_malformed_deck_collection_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "non-empty list"):
+            Config.from_dict({"decks": {}})
+
+    def test_a_legacy_configuration_becomes_the_primary_workspace(self) -> None:
+        config = Config.from_dict({
+            "profiles": [
+                {"name": "Broadcast", "pages": [{"name": "Live"}]}
+            ],
+            "brightness": 55,
+        })
+
+        self.assertEqual(len(config.decks), 1)
+        self.assertEqual(config.decks[0].id, "primary")
+        self.assertEqual(config.profile.name, "Broadcast")
+        self.assertEqual(config.brightness, 55)
+
+    def test_a_fixed_view_never_follows_the_ui_selection(self) -> None:
+        config = Config()
+        first = config.workspace
+        second = config.add_workspace("Studio XL")
+        first.brightness = 30
+        second.brightness = 90
+        first_view = config.view(first.id)
+
+        config.selected_deck_id = second.id
+
+        self.assertEqual(config.brightness, 90)
+        self.assertEqual(first_view.brightness, 30)
+
+    def test_round_trip_keeps_independent_workspaces(self) -> None:
+        config = Config()
+        config.workspace.name = "Desk"
+        config.workspace.brightness = 35
+        second = config.add_workspace("Booth")
+        second.brightness = 95
+        config.selected_deck_id = second.id
+
+        restored = Config.from_dict(config._serializable_dict())
+
+        self.assertEqual([item.name for item in restored.decks], ["Desk", "Booth"])
+        self.assertEqual([item.brightness for item in restored.decks], [35, 95])
+        self.assertEqual(restored.selected_deck_id, second.id)
+
+    def test_portable_export_removes_this_computers_hardware_bindings(self) -> None:
+        config = Config()
+        config.workspace.serial_number = "SERIAL-A"
+        config.workspace.vendor_id = 0x0FD9
+        config.workspace.product_id = 0x006D
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "multi.lsdconfig"
+            config.export_bundle(bundle)
+            with zipfile.ZipFile(bundle) as archive:
+                raw = json.loads(archive.read(EXPORT_CONFIG_FILE))
+
+        self.assertEqual(raw["decks"][0]["serial_number"], "")
+        self.assertEqual(raw["decks"][0]["vendor_id"], 0)
+        self.assertEqual(raw["decks"][0]["product_id"], 0)
+
+
+class FleetGameOwnershipTests(unittest.TestCase):
+    def test_a_second_deck_cannot_start_a_concurrent_arcade_session(self) -> None:
+        from linuxstreamdeck.app import LinuxStreamDeckApp
+
+        class Games:
+            def __init__(self, active, name):
+                self.active = active
+                self.game_name = name
+
+        class Controller:
+            def __init__(self, active=False, name=""):
+                self.games = Games(active, name)
+                self.started = []
+
+            def start_game(self, game_id):
+                self.started.append(game_id)
+
+        app = LinuxStreamDeckApp.__new__(LinuxStreamDeckApp)
+        app.bus = EventBus()
+        messages = []
+        app.bus.subscribe("status", lambda _t, data: messages.append(data["text"]))
+        first = Controller(True, "Neon Jackpot")
+        second = Controller()
+        app._controllers = {"first": first, "second": second}
+        app.config = SimpleNamespace(selected_deck_id="second")
+        app.window = None
+
+        app.request_game("mole_smash")
+
+        self.assertEqual(second.started, [])
+        self.assertIn("Stop Neon Jackpot", messages[0])
 
 
 class DeckGeometryTests(unittest.TestCase):

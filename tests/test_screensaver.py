@@ -939,9 +939,18 @@ class ObsScreenSaverPolicyTests(unittest.TestCase):
             with self.subTest(recording=recording, streaming=streaming):
                 calls = []
                 app = SimpleNamespace(
-                    deck=SimpleNamespace(
-                        set_screensaver_suppressed=calls.append
-                    ),
+                    _decks={
+                        "a": SimpleNamespace(
+                            set_screensaver_suppressed=(
+                                lambda value: calls.append(("a", value))
+                            )
+                        ),
+                        "b": SimpleNamespace(
+                            set_screensaver_suppressed=(
+                                lambda value: calls.append(("b", value))
+                            )
+                        ),
+                    },
                 )
 
                 LinuxStreamDeckApp._sync_obs_screensaver_policy(
@@ -950,7 +959,7 @@ class ObsScreenSaverPolicyTests(unittest.TestCase):
                     {"recording": recording, "streaming": streaming},
                 )
 
-                self.assertEqual(calls, [expected])
+                self.assertEqual(calls, [("a", expected), ("b", expected)])
 
 
 class ObsOutputStateTests(unittest.TestCase):

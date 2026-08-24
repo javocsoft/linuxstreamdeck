@@ -159,8 +159,15 @@ class DeckManager:
         screensaver_intensity: int = 35,
         exit_display_mode: str = EXIT_DISPLAY_DEFAULT,
         exit_display_image: str = "",
+        *,
+        deck_id: str = "primary",
+        enumerate_devices: bool = True,
+        reconnect_callback=None,
     ) -> None:
         self.bus = bus
+        self.deck_id = str(deck_id or "primary")
+        self._enumerate_devices = bool(enumerate_devices)
+        self._reconnect_callback = reconnect_callback
         self.brightness = brightness
         self.deck = None
         self.key_count = DEFAULT_KEYS
@@ -172,9 +179,6 @@ class DeckManager:
         # dial and touchscreen path checks before doing anything.
         self.dial_count = 0
         self.touch_size = DIAL_TOUCH_SIZE
-        # Which set of devices the "only one deck is used" notice was last
-        # given for; see _report_extra_devices.
-        self._reported_devices: tuple[str, ...] = ()
         # Same idea for a deck we refuse: the scan retries every few seconds.
         self._rejected_device: tuple[str, ...] = ()
         # A deck that is present but will not open; see _note_open_failure.
@@ -231,7 +235,7 @@ class DeckManager:
     # ---------- lifecycle ----------
 
     def start(self) -> None:
-        if self._thread and self._thread.is_alive():
+        if self._screensaver_thread and self._screensaver_thread.is_alive():
             return
         self._stop.clear()
         self._monitor_wakeup.clear()
@@ -241,21 +245,23 @@ class DeckManager:
             self._last_activity = time.monotonic()
             self._screensaver_preview = None
             self._suppressed_keys.clear()
-        self._thread = threading.Thread(
-            target=self._scan_loop, daemon=True, name="deck-monitor"
-        )
+        if self._enumerate_devices:
+            self._thread = threading.Thread(
+                target=self._scan_loop,
+                daemon=True,
+                name=f"deck-monitor-{self.deck_id[:12]}",
+            )
         self._screensaver_thread = threading.Thread(
             target=self._screensaver_loop,
             daemon=True,
-            name="deck-screensaver",
+            name=f"deck-screensaver-{self.deck_id[:12]}",
         )
-        self._thread.start()
+        if self._thread is not None:
+            self._thread.start()
         self._screensaver_thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        self._monitor_wakeup.set()
-        self._screensaver_wakeup.set()
+        self.request_stop()
         screen_thread, self._screensaver_thread = self._screensaver_thread, None
         if (
             screen_thread is not None
@@ -266,6 +272,12 @@ class DeckManager:
         if thread is not None and thread is not threading.current_thread():
             thread.join()
         self._close(emit=False, apply_exit_display=True)
+
+    def request_stop(self) -> None:
+        """Cancel startup/saver work before a fleet waits for discovery."""
+        self._stop.set()
+        self._monitor_wakeup.set()
+        self._screensaver_wakeup.set()
 
     def _scan_loop(self) -> None:
         while not self._stop.is_set():
@@ -287,32 +299,6 @@ class DeckManager:
                 log.exception("Error while scanning for devices")
             self._monitor_wakeup.wait(SCAN_SECONDS)
             self._monitor_wakeup.clear()
-
-    def _report_extra_devices(self, devices) -> None:
-        """Say so when more than one deck is plugged in, since one is used.
-
-        Only the first device is opened. Dropping the rest without a word looked
-        exactly like a broken second deck, so the limitation is stated instead.
-
-        Reported once per distinct set of devices: `_try_open` runs every few
-        seconds while nothing is connected, and repeating this in the status bar
-        would bury everything else.
-        """
-        if len(devices) < 2:
-            # Unplugging back down to one arms the notice again.
-            self._reported_devices = ()
-            return
-        seen = tuple(sorted(_device_id(device) for device in devices))
-        if seen == self._reported_devices:
-            return
-        self._reported_devices = seen
-        message = (
-            f"{len(devices)} Stream Decks found. Only the first "
-            f"({_device_name(devices[0])}) is used; multiple decks are not "
-            "supported yet."
-        )
-        log.warning(message)
-        self.bus.emit("status", text=message)
 
     def _reject_device(self, device) -> None:
         """Say why a deck without displays is not taken, once per device."""
@@ -368,85 +354,12 @@ class DeckManager:
             # typical: libhidapi not installed yet
             log.debug("Could not enumerate HID devices: %s", e)
             return
-        self._report_extra_devices(devices)
         for dev in devices:
             if self._stop.is_set():
                 return
             try:
-                self.record_activity()
-                dev.open()
-                if self._stop.is_set():
-                    dev.close()
+                if self.attach_device(dev):
                     return
-                if not _is_visual(dev):
-                    # A Stream Deck Pedal has keys but no displays at all, and
-                    # most of this application is about what gets drawn.
-                    self._reject_device(dev)
-                    dev.close()
-                    return
-                dev.reset()
-                key_count = dev.key_count()
-                columns = _device_columns(dev, key_count)
-                fmt = dev.key_image_format()
-                image_size = tuple(fmt["size"])
-                if not self._play_startup_animation(
-                    dev,
-                    key_count,
-                    image_size,
-                    columns=columns,
-                ):
-                    if self._stop.is_set():
-                        self._apply_exit_display(
-                            dev,
-                            key_count=key_count,
-                            image_size=image_size,
-                            columns=columns,
-                        )
-                    dev.close()
-                    return
-                if not dev.connected():
-                    raise OSError("Stream Deck disconnected during startup")
-                dev.set_key_callback(self._on_key)
-                dials = _dial_count(dev)
-                if dials:
-                    # Only the Plus answers these, and asking a deck that has
-                    # no encoders must not cost it its connection.
-                    try:
-                        dev.set_dial_callback(self._on_dial)
-                        dev.set_touchscreen_callback(self._on_touchscreen)
-                    except Exception:
-                        log.warning(
-                            "Dials were reported but could not be registered",
-                            exc_info=True,
-                        )
-                        dials = 0
-                touch_size = _touch_size(dev) if dials else DIAL_TOUCH_SIZE
-                # Publish a freshly opened device atomically with clearing the
-                # previous transport failure. Otherwise a render worker can
-                # fail this new handle in between those two writes and have
-                # its reconnect request erased here.
-                with self._lock:
-                    self._reconnect_requested.clear()
-                    self.deck = dev
-                    self.key_count = key_count
-                    self.columns = columns
-                    self.image_size = image_size
-                    self.dial_count = dials
-                    self.touch_size = touch_size
-                self._clear_open_failures()
-                self.record_activity()
-                log.info(
-                    "Connected: %s (%d keys in %d columns, %sx%s)",
-                    dev.deck_type(), self.key_count, self.columns,
-                    *self.image_size,
-                )
-                self.bus.emit(
-                    "deck.connected",
-                    model=dev.deck_type(),
-                    keys=self.key_count,
-                    columns=self.columns,
-                )
-                return
             except Exception as e:
                 # With the traceback: without it a TypeError from our own code
                 # reads exactly like a missing udev rule.
@@ -456,6 +369,105 @@ class DeckManager:
                     dev.close()
                 except Exception:
                     pass
+
+    def attach_device(self, dev, *, already_open: bool = False) -> bool:
+        """Take ownership of one enumerated device.
+
+        The fleet opens a candidate first to read its serial number and passes
+        `already_open=True`; the legacy single-manager path opens it here.
+        Once attached, only this endpoint writes to or closes the handle.
+        """
+        self.record_activity()
+        if not already_open:
+            dev.open()
+        if self._stop.is_set():
+            dev.close()
+            return False
+        if not _is_visual(dev):
+            self._reject_device(dev)
+            dev.close()
+            return False
+        dev.reset()
+        key_count = int(dev.key_count())
+        columns = _device_columns(dev, key_count)
+        fmt = dev.key_image_format()
+        image_size = tuple(fmt["size"])
+        if not self._play_startup_animation(
+            dev,
+            key_count,
+            image_size,
+            columns=columns,
+        ):
+            if self._stop.is_set():
+                self._apply_exit_display(
+                    dev,
+                    key_count=key_count,
+                    image_size=image_size,
+                    columns=columns,
+                )
+            dev.close()
+            return False
+        if not dev.connected():
+            raise OSError("Stream Deck disconnected during startup")
+        dev.set_key_callback(self._on_key)
+        dials = _dial_count(dev)
+        if dials:
+            try:
+                dev.set_dial_callback(self._on_dial)
+                dev.set_touchscreen_callback(self._on_touchscreen)
+            except Exception:
+                log.warning(
+                    "Dials were reported but could not be registered",
+                    exc_info=True,
+                )
+                dials = 0
+        touch_size = _touch_size(dev) if dials else DIAL_TOUCH_SIZE
+        with self._lock:
+            if self.deck is not None:
+                raise RuntimeError("The deck endpoint is already attached")
+            self._reconnect_requested.clear()
+            self.deck = dev
+            self.key_count = key_count
+            self.columns = columns
+            self.image_size = image_size
+            self.dial_count = dials
+            self.touch_size = touch_size
+        self._clear_open_failures()
+        self.record_activity()
+        model = str(dev.deck_type())
+        log.info(
+            "Connected %s: %s (%d keys in %d columns, %sx%s)",
+            self.deck_id,
+            model,
+            self.key_count,
+            self.columns,
+            *self.image_size,
+        )
+        self.bus.emit(
+            "deck.connected",
+            deck_id=self.deck_id,
+            model=model,
+            keys=self.key_count,
+            columns=self.columns,
+            dials=self.dial_count,
+            touch_size=self.touch_size,
+        )
+        return True
+
+    def detach_device(
+        self,
+        *,
+        emit: bool = True,
+        apply_exit_display: bool = False,
+    ) -> None:
+        self._close(emit=emit, apply_exit_display=apply_exit_display)
+
+    @property
+    def reconnect_requested(self) -> bool:
+        return self._reconnect_requested.is_set()
+
+    def alive(self) -> bool:
+        return self._alive()
 
     def _play_startup_animation(
         self,
@@ -528,6 +540,11 @@ class DeckManager:
         self._reconnect_requested.set()
         self._monitor_wakeup.set()
         self._screensaver_wakeup.set()
+        if self._reconnect_callback is not None:
+            try:
+                self._reconnect_callback()
+            except Exception:
+                log.debug("Could not wake the deck fleet", exc_info=True)
         log.warning(
             "Stream Deck HID %s failed: %s; reconnecting",
             operation,
@@ -570,7 +587,7 @@ class DeckManager:
             if reader is not None and reader is not threading.current_thread():
                 reader.join()
             if emit:
-                self.bus.emit("deck.disconnected")
+                self.bus.emit("deck.disconnected", deck_id=self.deck_id)
 
     # ---------- I/O ----------
 
@@ -590,7 +607,9 @@ class DeckManager:
                 self._screensaver_wakeup.set()
                 return
             self._last_activity = time.monotonic()
-        self.bus.emit("deck.key", index=index, pressed=pressed)
+        self.bus.emit(
+            "deck.key", deck_id=self.deck_id, index=index, pressed=pressed
+        )
 
     def _on_dial(self, deck, index: int, event, value) -> None:
         """Encoder turned or pushed, on the library's read thread.
@@ -614,7 +633,11 @@ class DeckManager:
         if direction is None:
             return
         self.bus.emit(
-            "deck.dial", index=index, direction=direction, ticks=ticks
+            "deck.dial",
+            deck_id=self.deck_id,
+            index=index,
+            direction=direction,
+            ticks=ticks,
         )
 
     def _on_touchscreen(self, deck, event, value) -> None:
@@ -631,7 +654,9 @@ class DeckManager:
         index = touch_segment(value.get("x"), self.touch_size[0], self.dial_count)
         if index is None:
             return
-        self.bus.emit("deck.touch", index=index, event=str(event))
+        self.bus.emit(
+            "deck.touch", deck_id=self.deck_id, index=index, event=str(event)
+        )
 
     def set_touchscreen_image(self, image: Image.Image) -> None:
         """Write the full LCD strip of a Stream Deck +."""
@@ -865,6 +890,7 @@ class DeckManager:
             self._screensaver_active.set()
             self.bus.emit(
                 "deck.screensaver",
+                deck_id=self.deck_id,
                 active=True,
                 preview=preview,
                 style=style,
@@ -899,6 +925,7 @@ class DeckManager:
                 self._restore_brightness()
                 self.bus.emit(
                     "deck.screensaver",
+                    deck_id=self.deck_id,
                     active=False,
                     preview=preview,
                     style=style,
@@ -1013,6 +1040,7 @@ class DeckManager:
         ):
             self.bus.emit(
                 "ui.screensaver_frame",
+                deck_id=self.deck_id,
                 images=tuple(_to_png_bytes(image) for image in frame.images),
             )
 

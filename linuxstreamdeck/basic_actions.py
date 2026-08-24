@@ -733,10 +733,10 @@ class ShortcutSwitch(Action):
     ]
 
     # Which shortcut each (profile, page, key) sends next.
-    _state: dict[tuple[int, int, int], bool] = {}
+    _state: dict[tuple, bool] = {}
 
     def execute(self, ctx, p):
-        key = ctx.key or (0, 0, 0)
+        key = ctx.key or (0, 0, (), 0, ctx.deck_id)
         second_turn = self._state.get(key, False)
         shortcut = p.get("second" if second_turn else "first", "")
         self._state[key] = not second_turn
@@ -746,7 +746,7 @@ class ShortcutSwitch(Action):
             ctx.bus.emit("status", text=str(error))
 
     def feedback(self, ctx, p):
-        key = ctx.key or (0, 0, 0)
+        key = ctx.key or (0, 0, (), 0, ctx.deck_id)
         return {"badge": "2" if self._state.get(key, False) else "1"}
 
 

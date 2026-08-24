@@ -40,7 +40,7 @@ from .config import (
     KeyGrid,
     folder_depth,
 )
-from .events import EventBus
+from .events import EventBus, ScopedEventBus
 from ..twitch import events as twitch_events
 from ..twitch.attention import Attention
 from ..device.manager import DeckManager
@@ -106,10 +106,11 @@ FOLDER_BACK_BG = "#2a2a36"
 FOLDER_BACK_ICON = "mdi:arrow-left-circle"
 FOLDER_BACK_LABEL = "Back"
 
-# Transient key identity: (profile, page, folder path, key index). The folder
-# path is empty at the page root, so keys inside a folder can never collide
-# with the keys of the page that holds it.
-RuntimeKey = tuple[int, int, tuple[int, ...], int]
+# Transient key identity: (profile, page, folder path, key index, deck). The
+# device field keeps class-wide action state and shared Twitch attention from
+# colliding when the same slot exists on two physical decks. It is appended so
+# the long-standing profile/page/path/index positions remain compatible.
+RuntimeKey = tuple[int, int, tuple[int, ...], int, str]
 
 # The folder path a dial's runtime state is filed under. A real path holds key
 # indices, which are never negative, so this can never name a folder.
@@ -282,15 +283,17 @@ class DeckController:
         arcade_sound=None,
     ) -> None:
         self.config = config
-        self.bus = bus
         self.obs = obs
         self.deck = deck
+        self.deck_id = str(getattr(deck, "deck_id", "primary") or "primary")
+        self.bus = ScopedEventBus(bus, self.deck_id)
+        self._subscriptions: list[tuple[str, object]] = []
         self.twitch = twitch
         self.home_assistant = home_assistant
         self.twitch_categories = twitch_categories
         self.ctx = ActionContext(
-            obs=obs, controller=self, bus=bus, twitch=twitch,
-            home_assistant=home_assistant,
+            obs=obs, controller=self, bus=self.bus, twitch=twitch,
+            home_assistant=home_assistant, deck_id=self.deck_id,
         )
         # Which folder of the active page is open. View state only: it is never
         # persisted, so the deck always starts at the page root.
@@ -365,7 +368,7 @@ class DeckController:
         # is consumed before configured actions and normal renders stand aside
         # until the session restores the active page.
         self.games = GameManager(
-            bus,
+            self.bus,
             deck,
             config.games,
             restore=self._restore_after_game,
@@ -389,16 +392,23 @@ class DeckController:
         )
         self._live_thread.start()
 
-        bus.subscribe("deck.key", self._on_deck_key)
-        bus.subscribe("deck.dial", self._on_deck_dial)
-        bus.subscribe("deck.touch", self._on_deck_touch)
-        bus.subscribe("deck.connected", lambda t, d: self.refresh())
-        bus.subscribe("deck.screensaver", self._on_screensaver)
-        bus.subscribe("obs.state", lambda t, d: self.refresh())
+        self._subscribe("deck.key", self._on_deck_key)
+        self._subscribe("deck.dial", self._on_deck_dial)
+        self._subscribe("deck.touch", self._on_deck_touch)
+        self._subscribe("deck.connected", self._on_deck_connected)
+        self._subscribe("deck.screensaver", self._on_screensaver)
+        self._subscribe("obs.state", self._refresh_event)
         # Linking or losing a Twitch account changes which keys can work, and
         # therefore which of them are faded.
-        bus.subscribe("twitch.state", lambda t, d: self.refresh())
-        bus.subscribe("twitch.auto_category", lambda t, d: self.refresh())
+        self._subscribe("twitch.state", self._refresh_event)
+        self._subscribe("twitch.auto_category", self._refresh_event)
+
+    def _subscribe(self, topic: str, callback) -> None:
+        self.bus.subscribe(topic, callback)
+        self._subscriptions.append((topic, callback))
+
+    def _refresh_event(self, _topic: str, _data: dict) -> None:
+        self.refresh()
 
     # ---------- pages ----------
 
@@ -424,7 +434,13 @@ class DeckController:
         Drag and drop can now cross a folder boundary, so a key's state has to
         be addressable where it came from as well as where it is going.
         """
-        return (self.current_profile, self.current_page, tuple(path), index)
+        return (
+            self.current_profile,
+            self.current_page,
+            tuple(path),
+            index,
+            self.deck_id,
+        )
 
     def _dial_tkey(self, index: int) -> RuntimeKey:
         """The same identity for a dial, in its own namespace.
@@ -433,7 +449,13 @@ class DeckController:
         share transient state. `DIAL_PATH` cannot collide with a real folder
         path, whose entries are all key indices and therefore never negative.
         """
-        return (self.current_profile, self.current_page, DIAL_PATH, index)
+        return (
+            self.current_profile,
+            self.current_page,
+            DIAL_PATH,
+            index,
+            self.deck_id,
+        )
 
     def _view(self) -> tuple[int, int, tuple[int, ...]]:
         """What the deck is showing right now."""
@@ -840,6 +862,10 @@ class DeckController:
 
     def import_configuration(self, source: Path) -> ImportResult:
         """Replace the configuration and apply its runtime settings."""
+        if hasattr(self.config, "root"):
+            raise RuntimeError(
+                "A multi-device configuration must be imported by the application"
+            )
         result = self.config.import_bundle(source)
         self._adopt_replaced_configuration()
         return result
@@ -851,6 +877,10 @@ class DeckController:
         has been replaced, so every stored index means something else and every
         runtime setting has to be applied again.
         """
+        if hasattr(self.config, "root"):
+            raise RuntimeError(
+                "A multi-device backup must be restored by the application"
+            )
         info = self.config.restore_backup(path)
         self._adopt_replaced_configuration()
         return info
@@ -1141,9 +1171,10 @@ class DeckController:
         prefix = (current if path is None else tuple(path)) + (index,)
 
         def inside(key: RuntimeKey) -> bool:
-            key_profile, key_page, key_path, _key_index = key
+            key_profile, key_page, key_path, _key_index, key_deck = key
             return (
-                (key_profile, key_page) == (profile, page)
+                key_deck == self.deck_id
+                and (key_profile, key_page) == (profile, page)
                 and key_path[: len(prefix)] == prefix
             )
 
@@ -1186,6 +1217,9 @@ class DeckController:
             timer.cancel()
 
     # ---------- presses ----------
+
+    def _on_deck_connected(self, _topic: str, _data: dict) -> None:
+        self.refresh()
 
     def _on_deck_key(self, topic: str, data: dict) -> None:
         index = data.get("index")
@@ -1851,8 +1885,8 @@ class DeckController:
         view = self._view()
         indices = sorted({
             index
-            for profile, page, path, index in keys
-            if (profile, page, path) == view
+            for profile, page, path, index, deck_id in keys
+            if deck_id == self.deck_id and (profile, page, path) == view
         })
         if not indices:
             return
@@ -2621,6 +2655,9 @@ class DeckController:
     def shutdown(self) -> None:
         """Cancel queued work and wait for running actions/renders to finish."""
         self._stopping.set()
+        for topic, callback in self._subscriptions:
+            self.bus.unsubscribe(topic, callback)
+        self._subscriptions.clear()
         self.games.shutdown()
         self._clocks.shutdown()
         self._cancel_all_timer_sounds()

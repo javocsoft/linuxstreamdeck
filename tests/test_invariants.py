@@ -383,10 +383,10 @@ class ObsRequestSerializationTests(unittest.TestCase):
 
 
 class ShutdownOrderTests(unittest.TestCase):
-    """AGENTS.md section 3: stop the icon, then the controller, then the device.
+    """AGENTS.md section 3: icon, every controller, then the HID fleet.
 
     The order is not arbitrary. Controller workers must stop before the HID
-    manager so no render is submitted to a closed device, and the deck must be
+    fleet so no render is submitted to a closed device, and every deck must be
     stopped before the network clients so nothing is waiting on a request that
     can no longer be answered. It reads like tidy-uppable boilerplate, which is
     exactly why it needs pinning.
@@ -403,16 +403,21 @@ class ShutdownOrderTests(unittest.TestCase):
                 if tray
                 else None
             ),
-            controller=SimpleNamespace(
-                shutdown=lambda: calls.append("controller")
-            ),
+            _controllers={
+                "a": SimpleNamespace(
+                    shutdown=lambda: calls.append("controller-a")
+                ),
+                "b": SimpleNamespace(
+                    shutdown=lambda: calls.append("controller-b")
+                ),
+            },
             arcade_sound=SimpleNamespace(
                 shutdown=lambda: calls.append("arcade-sound")
             ),
             twitch_categories=SimpleNamespace(
                 stop=lambda: calls.append("twitch-categories")
             ),
-            deck=SimpleNamespace(stop=lambda: calls.append("deck")),
+            fleet=SimpleNamespace(stop=lambda: calls.append("fleet")),
             obs=SimpleNamespace(stop=lambda: calls.append("obs")),
             events=SimpleNamespace(stop=lambda: calls.append("events")),
             twitch=SimpleNamespace(stop=lambda: calls.append("twitch")),
@@ -428,8 +433,8 @@ class ShutdownOrderTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                "tray", "controller", "arcade-sound", "twitch-categories",
-                "deck", "obs",
+                "tray", "controller-a", "controller-b", "arcade-sound",
+                "twitch-categories", "fleet", "obs",
                 "events", "twitch",
             ],
         )
@@ -456,8 +461,8 @@ class ShutdownOrderTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                "controller", "arcade-sound", "twitch-categories", "deck",
-                "obs", "events",
+                "controller-a", "controller-b", "arcade-sound",
+                "twitch-categories", "fleet", "obs", "events",
                 "twitch",
             ],
         )

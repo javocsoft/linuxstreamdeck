@@ -58,12 +58,19 @@ def _walk_key(key):
 
 
 def configured_keys(config):
-    for profile in config.profiles:
-        for page in profile.pages:
-            for key in page.keys.values():
-                yield from _walk_key(key)
-            for dial in page.dials.values():
-                yield dial
+    workspaces = getattr(config, "decks", ())
+    profile_groups = (
+        (workspace.profiles for workspace in workspaces)
+        if workspaces
+        else (config.profiles,)
+    )
+    for profiles in profile_groups:
+        for profile in profiles:
+            for page in profile.pages:
+                for key in page.keys.values():
+                    yield from _walk_key(key)
+                for dial in page.dials.values():
+                    yield dial
 
 
 def _action_ids(key) -> list[str]:
@@ -105,10 +112,20 @@ class ChallengeService:
             if (registered := REGISTRY.get(action)) is not None
             and registered.category
         }
-        total_pages = sum(len(profile.pages) for profile in self.config.profiles)
+        workspaces = tuple(getattr(self.config, "decks", ()))
+        profiles = (
+            [
+                profile
+                for workspace in workspaces
+                for profile in workspace.profiles
+            ]
+            if workspaces
+            else list(self.config.profiles)
+        )
+        total_pages = sum(len(profile.pages) for profile in profiles)
         observed = {
             "config.first_key": any(not key.is_empty() for key in keys),
-            "config.second_profile": len(self.config.profiles) >= 2,
+            "config.second_profile": len(profiles) >= 2,
             "config.page_navigation": total_pages >= 2 and any(
                 action.startswith("nav.page.") for action in actions
             ),
@@ -126,9 +143,18 @@ class ChallengeService:
                 for action in actions
             ),
             "config.five_categories": len(categories) >= 5,
-            "config.screensaver": bool(self.config.screensaver.enabled),
+            "config.screensaver": (
+                any(workspace.screensaver.enabled for workspace in workspaces)
+                if workspaces
+                else bool(self.config.screensaver.enabled)
+            ),
             "config.exit_display": (
-                self.config.exit_display.mode != EXIT_DISPLAY_DEFAULT
+                any(
+                    workspace.exit_display.mode != EXIT_DISPLAY_DEFAULT
+                    for workspace in workspaces
+                )
+                if workspaces
+                else self.config.exit_display.mode != EXIT_DISPLAY_DEFAULT
             ),
         }
         awarded = self._award_many(

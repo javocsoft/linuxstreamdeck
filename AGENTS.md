@@ -207,27 +207,28 @@ Composition root is `app.py::LinuxStreamDeckApp`, which wires everything togethe
 and wraps a single-instance `Adw.Application`. Components communicate through a
 thread-safe **pub/sub `EventBus`**; UI never talks to the device or OBS directly.
 `LinuxStreamDeckApp` also owns shutdown, in a fixed order: status icon,
-controller workers, the bounded Arcade feedback-sound player, automatic
-Twitch-category monitor, HID manager, OBS client.
-Controller workers must stop before the HID manager so no render is submitted
+all controller workers, the bounded Arcade feedback-sound player, automatic
+Twitch-category monitor, HID fleet, OBS client.
+Controller workers must stop before the HID fleet so no render is submitted
 to a closed device. The category monitor must stop before OBS and Twitch, whose
-state and requests it uses; the deck must stop before OBS so nothing is left
+state and requests it uses; every deck must stop before OBS so nothing is left
 waiting on a request that can no longer be answered. The EventSub session stops
 after the deck and before the Twitch client whose requests it makes, for the
 same reason the deck stops before OBS.
 `_on_shutdown` also sets `_shutting_down` *before* stopping the icon,
 so `hides_on_close()` cannot intercept a quit already in progress. It reads like
 tidy-uppable boilerplate, so it is pinned by `ShutdownOrderTests` in
-`tests/test_invariants.py`. `DeckManager.stop()` joins the screen-saver thread,
-then the monitor thread, applies the configured clean-exit display and finally
-closes HID, so no background work outlives application teardown.
+`tests/test_invariants.py`. `DeckFleet.stop()` joins its one discovery monitor
+and stops every endpoint; each `DeckManager.stop()` joins its screen-saver
+thread, applies that workspace's clean-exit display and finally closes HID, so
+no background work outlives application teardown.
 
 ```
 linuxstreamdeck/
 ├── __main__.py        Entry point; logging setup; `linuxstreamdeck` console script.
 ├── app.py             LinuxStreamDeckApp: builds config, credential stores, AI service,
 │                      EventBus, OBS/Twitch clients, automatic category monitor,
-│                      deck/controller, MainWindow and status icon; app lifecycle.
+│                      fleet/device runtimes, MainWindow and status icon; lifecycle.
 ├── basic_actions.py   System actions (clocks, audio, counter, mixer) plus page navigation.
 ├── web_actions.py     One generic HTTP endpoint action, with an optional value on the key.
 ├── light_actions.py   Elgato Key Light power, brightness and colour temperature.
@@ -259,11 +260,11 @@ linuxstreamdeck/
 │   ├── rendering.py   Shared BASIC-font lobby and HUD rendering helpers.
 │   └── audio.py       Bounded, cancellable workers for the bundled WAV effects.
 ├── core/
-│   ├── events.py      EventBus (pub/sub). Emitters may run on any thread; a
-│   │                  `dispatcher` (GLib.idle_add) marshals callbacks to the UI thread.
+│   ├── events.py      EventBus + per-device ScopedEventBus; a `dispatcher`
+│   │                  (GLib.idle_add) marshals callbacks to the UI thread.
 │   ├── config.py      Data model + atomic user-only JSON persistence: Config →
-│   │                  Profile → Page → KeyConfig → Folder (+ OBS/AI/deck-display
-│   │                  settings). Legacy action/profile migration, backup,
+│   │                  DeckWorkspace → Profile → Page → KeyConfig → Folder,
+│   │                  plus global service/game settings. Legacy migration, backup,
 │   │                  `.lsdconfig` and single-key `.lsdkey` I/O.
 │   ├── actions.py     Action framework: `Action` base, declarative `Param`,
 │   │                  `ActionContext`, global `REGISTRY`, `@register`, `by_category`.
@@ -280,7 +281,7 @@ linuxstreamdeck/
 │   ├── controller.py  DeckController: presses, action/render workers, running feedback,
 │   │                  clocks/audio notifications, folder navigation, profile/key
 │   │                  operations and imports.
-│   ├── search.py      Key search across profiles, pages and nested folders.
+│   ├── search.py      Key search across devices, profiles, pages and folders.
 │   ├── references.py  Keys pointing at OBS objects that no longer exist.
 │   ├── sysstats.py    Whole-machine readings from /proc and /sys: CPU, memory,
 │   │                  network throughput, temperatures, GPU, free disk space.
@@ -293,7 +294,8 @@ linuxstreamdeck/
 │   │                  Pillow, recolorable, cached). `RENDER_LOCK`.
 │   └── secrets.py     Async Secret Service storage for OBS and per-provider API keys.
 ├── device/
-│   ├── manager.py     DeckManager: HID hotplug, startup/saver threads, exit display, I/O.
+│   ├── fleet.py       One HID enumerator, serial binding and reconnect coordinator.
+│   ├── manager.py     One device endpoint: startup/saver, exit display and HID I/O.
 │   ├── exit_display.py Validate/crop static full-deck images for clean shutdown.
 │   ├── screensaver.py Pure-Pillow coordinated full-deck animation renderer.
 │   ├── startup_animation.py 33-frame offscreen physical-deck wake/title sequence.
@@ -354,63 +356,97 @@ linuxstreamdeck/
 
 | Topic | Payload | Meaning |
 | --- | --- | --- |
-| `deck.key` | `index:int, pressed:bool` | Physical key pressed/released. |
-| `deck.dial` | `index:int, direction:str, ticks:int` | Stream Deck + encoder turned (`left`/`right`) or pushed (`press`). |
-| `deck.touch` | `index:int, event:str` | LCD strip tapped, resolved to the dial under it. |
-| `deck.connected` | `model:str, keys:int` | Physical device ready after startup. |
-| `deck.disconnected` | — | Device removed. |
-| `deck.screensaver` | `active:bool, preview:bool, style:str` | Screen saver started/stopped; controller restores keys on stop. |
+| `deck.key` | `deck_id, index:int, pressed:bool` | Physical key pressed/released. |
+| `deck.dial` | `deck_id, index:int, direction:str, ticks:int` | Stream Deck + encoder turned (`left`/`right`) or pushed (`press`). |
+| `deck.touch` | `deck_id, index:int, event:str` | LCD strip tapped, resolved to the dial under it. |
+| `deck.connected` | `deck_id, model:str, keys:int, columns:int, dials:int` | Physical device ready after startup. |
+| `deck.disconnected` | `deck_id` | Device removed. |
+| `deck.screensaver` | `deck_id, active:bool, preview:bool, style:str` | Screen saver started/stopped; controller restores keys on stop. |
+| `deck.list_changed` | `deck_id` | A workspace's name, binding or connection metadata changed. |
+| `deck.selection_changed` | `deck_id, name` | The UI/tray target changed; physical runtimes are unaffected. |
 | `obs.connected` / `obs.disconnected` | — | OBS websocket state. |
 | `obs.outputs` | `recording:bool, streaming:bool` | Immutable output-state snapshot for screen-saver suppression and automatic Twitch categories. |
-| `game.state` | `active:bool, game:str, name:str, phase:str, hint:str` | A built-in game took or released exclusive control; inactive payload strings are empty. |
-| `game.settings` | — | The active game's difficulty, sound choice or record changed and must be persisted. |
-| `game.request` | `game:str` | Start another game only after the current exclusive session released the deck. |
-| `game.completed` | `game, difficulty, won, record` | One paid run ended; drives one-time game challenges. |
+| `game.state` | `deck_id, active:bool, game:str, name:str, phase:str, hint:str` | A built-in game took or released exclusive control; inactive payload strings are empty. |
+| `game.settings` | `deck_id` when emitted by a game | The active game's difficulty, sound choice or record changed and must be persisted. |
+| `game.request` | `deck_id, game:str` | Start another game on the same deck only after the current exclusive session released it. |
+| `game.completed` | `deck_id, game, difficulty, won, record` | One paid run ended; drives one-time game challenges. |
 | `arcade.state` | `balance, jackpot, jackpot_progress, unlocked, completed, next_refill_at, …` | Wallet/progress snapshot for UI, tray and active Jackpot. |
 | `arcade.refill` | `amount, balance, sound, visual` | The eligible zero-balance 24-hour rescue was granted. |
 | `arcade.challenge` | `id, title, reward, balance` | One success-only or configuration challenge was awarded. |
-| `configuration.changed` | — | Durable configuration may satisfy a retroactive Spark Challenge. |
-| `action.succeeded` | `action:str` | An action returned without raising; never emitted for a failed action. |
+| `configuration.changed` | `deck_id` | Durable configuration may satisfy a retroactive Spark Challenge. |
+| `action.succeeded` | `deck_id, action:str` | An action returned without raising; never emitted for a failed action. |
 | `twitch.state` | `linked:bool, login:str` | A Twitch account was linked, dropped or confirmed. |
 | `twitch.auto_category` | `enabled, paused, streaming, status, detected_*, pending_*, category_name` | The automatic category policy changed; repaint its key and refresh settings. |
 | `notification` | `id:str, title:str, body:str` | Show or replace one quiet desktop notification for background work. |
 | `twitch.live` | `connected:bool` | The EventSub session came up or went away. |
 | `obs.state` | `what:str` | Any OBS state change (drives key feedback). |
-| `page.changed` | `index:int, name:str` | Active page changed. |
-| `folder.changed` | `path:tuple[int, ...], trail:list` | A folder was opened, left or reset to the page root. |
-| `profile.changed` | `name, description, …` | Active profile changed. |
-| `ui.key_image` | `index:int, png:bytes` | A key was rendered; UI paints it. |
-| `ui.game_hud` | `png:bytes` | Stream Deck + LCD game HUD for the virtual deck; empty bytes hide it. |
-| `ui.screensaver_frame` | `images:tuple[bytes, ...]` | One animated full-deck frame for the virtual deck. |
-| `preflight.report` | `checks:tuple` | A pre-flight run finished; the window shows the detail. |
+| `page.changed` | `deck_id, index:int, name:str` | Active page changed. |
+| `folder.changed` | `deck_id, path:tuple[int, ...], trail:list` | A folder was opened, left or reset to the page root. |
+| `profile.changed` | `deck_id, name, description, …` | Active profile changed. |
+| `ui.key_image` | `deck_id, index:int, png:bytes` | A key was rendered; UI paints it when that deck is selected. |
+| `ui.game_hud` | `deck_id, png:bytes` | Stream Deck + LCD game HUD for the selected virtual deck; empty bytes hide it. |
+| `ui.screensaver_frame` | `deck_id, images:tuple[bytes, ...]` | One animated full-deck frame for the selected virtual deck. |
+| `preflight.report` | `deck_id, checks:tuple` | A pre-flight run finished; the selected deck's window shows the detail. |
 | `status` | `text:str` | Transient status-bar message. |
 
 The `*` topic receives every event. `EventBus.dispatcher` is `GLib.idle_add` in
 the app, so subscribers always run on the GTK main thread even when the emit came
 from the deck read thread or the obs-websocket event thread.
 
-### One deck at a time, but any shape of deck
+### Multiple independent decks, of any shape
 
-`DeckManager._try_open()` enumerates every Stream Deck and opens the **first**
-one; the rest are ignored. `_report_extra_devices()` says so on the bus instead
-of dropping them silently, which was indistinguishable from a second deck that
-had failed to open. It reports once per distinct set of device ids, because the
-scan runs every `SCAN_SECONDS` for as long as nothing is connected, and it never
-opens a device just to name it — a serial number needs an open handle, and
-opening a deck disturbs the USB bus (see §5.19).
+`DeckFleet` is the only production component that enumerates Stream Decks. It
+opens every visual device, reads `(vendor id, product id, serial number)` and
+assigns it to one persistent `DeckWorkspace`; doing this centrally is
+load-bearing, because a monitor per workspace would race to open the same HID
+path. A portable or migrated workspace starts unbound and is assigned in its
+persisted order. A genuinely new device creates a new workspace. The HID path is
+only a last-resort identity when a driver cannot return a serial, because paths
+can change across replug and resume.
+
+Each workspace owns independent profiles, pages, keys, brightness, screen saver,
+exit display and remembered geometry. It has one endpoint `DeckManager`, one
+`DeckController` and one `GameManager`; OBS, Twitch, Home Assistant, AI, Steam
+and the Arcade wallet remain global services. `Config.view(deck_id)` is fixed to
+one workspace, while the compatibility properties on root `Config` follow
+`selected_deck_id` for the UI. Never give a controller the root's dynamic view:
+changing the editor selector must not make a press on deck A execute deck B's
+page.
+
+Every device-local event carries `deck_id`. `ScopedEventBus` filters physical
+input and connection events for one runtime and tags everything that runtime
+emits, while still allowing global OBS/Twitch/service state to reach every
+controller. `RuntimeKey` is `(profile, page, folder path, index, deck_id)`; the
+last field prevents class-wide action state and Twitch acknowledgements from
+colliding between identical slots on two devices without moving the historical
+profile/page/path/index positions. The main window filters display/navigation
+events to the selected workspace. Switching the selector changes only the
+editor and virtual deck: every physical device keeps running.
+
+The Arcade wallet is thread-safe and shared, but only one built-in game may run
+across the fleet at a time. This avoids two Jackpot engines settling absolute
+wallet/jackpot snapshots over each other. A second game request explains that
+the active game must stop first.
+
+Configuration format 6 stores all workspaces. Portable exports include every
+workspace and its assets but clear vendor/product/serial bindings so another
+computer assigns its own hardware. Versions 1–5 migrate losslessly to the
+primary workspace. A full import or backup restore shuts down every old
+controller before closing HID, rebuilds the fleet, then reconnects and renders
+the replacement workspaces.
 
 **USB presence is not device health.** After suspend/resume,
 python-elgato-streamdeck can still enumerate the same HID path after its reader
 has closed the stale handle. `_alive()` therefore requires both `is_open()` and
 `connected()`. A `TransportError` from a key, touchscreen, brightness or screen-
-saver write sets one bounded reconnect request and wakes the monitor immediately;
+saver write sets one bounded reconnect request and wakes the fleet immediately;
 image-conversion and other programming errors are logged with their traceback
-but must not masquerade as transport loss. The monitor detaches and closes the
-failed object, emits `deck.disconnected`, and tries `_try_open()` again in the
+but must not masquerade as transport loss. The fleet detaches and closes only
+the failed endpoint, emits scoped `deck.disconnected`, and can reopen it in the
 same scan pass. Publishing the replacement handle and clearing the old request
-are atomic under the HID lock, so a fresh failure cannot be erased. Detaching
-also clears the request even when no hardware can be reopened: physical writes
-pause during recovery, but the virtual deck and its manual screen-saver preview
+are atomic under that endpoint's HID lock, so a fresh failure cannot be erased.
+Other decks continue without interruption. Physical writes pause for the failed
+workspace during recovery, but its virtual deck and manual screen-saver preview
 remain usable.
 
 **Geometry comes from the device, never from a constant.** `_device_columns()`
@@ -449,22 +485,19 @@ keys and no screens, and most of this application is about what gets drawn. When
 the driver cannot answer, the deck is **assumed** visual — refusing one we merely
 failed to ask about would be worse than trying to draw on it.
 
-**Every broad handler in this module keeps its traceback.** `_try_open()` catches
-`Exception` on purpose — it drives a hotplug loop over hardware that fails for a
-dozen legitimate reasons — but it logs with `exc_info=True`, because without it a
-`TypeError` from our own code reads exactly like a missing udev rule and costs a
-bisection to find. `OpenFailureLoggingTests` pins that, and it is mutation-tested.
-`_note_open_failure()` also surfaces a status message after
-`OPEN_FAILURES_BEFORE_WARNING` consecutive failures on the same device: the
-reason used to live only in the log, so the symptom was a deck that silently
-never appeared. It waits for a second failure because a deck just plugged in
-often refuses the first attempt while it is still enumerating.
+**Every broad HID handler keeps its traceback.** Both the fleet scan and the
+legacy standalone manager catch `Exception` on purpose — hardware can fail in a
+dozen legitimate ways — but log with `exc_info=True`, because without it a
+`TypeError` from our own code reads exactly like a missing udev rule. Open
+failures surface only after two attempts on one path: a deck just plugged in
+often refuses the first while it is still enumerating, and repeating the warning
+on every scan would bury useful status messages.
 
 Everything above is verified in simulation for every model the library knows
 (`tests/test_multi_deck.py`), but only the 15-key original has been run on real
-hardware. Supporting more than one deck at once is a different problem: `deck.key`
-carries no device identity, `RuntimeKey` has no device field, and `app.py` builds
-one manager, one controller and one window rather than a collection.
+hardware. The simulations cover simultaneous assignment, scoped input,
+stable-serial reconnection, duplicate-scan suppression and independent config
+round trips; physical confirmation on mixed hardware is still valuable.
 
 ### Stream Deck + dials and touchscreen
 
@@ -846,9 +879,10 @@ Actions are declarative and self-registering:
   an explicit `False` participates in the same all-actions-blocked fade as a
   missing service, while an exception remains unknown rather than disabling a
   potentially working key.
-- `ActionContext.key` identifies the executing `(profile, page, key)` when
-  available. Use `ctx.for_key(key)` to derive a context with that identity while
-  preserving its cancellation controls.
+- `ActionContext.key` identifies the executing device-scoped `RuntimeKey`
+  `(profile, page, folder path, key index, deck id)` when available. Use
+  `ctx.for_key(key)` to derive a context with that identity while preserving its
+  cancellation controls.
 - Set `immediate = True` only for fast, non-blocking state changes. A
   single-action key then executes synchronously on press instead of occupying an
   action worker; multi/toggle sequences still use their normal worker.
@@ -857,7 +891,7 @@ Actions are declarative and self-registering:
 - Set `supports_long_press = True` and override `long_press(ctx, params)` when
   holding a single-action key should do something else. Returning `False` means
   "not handled", and the controller runs the normal press instead.
-- Set `restart_on_repress = True` when pressing the same profile/page/key again
+- Set `restart_on_repress = True` when pressing the same device-scoped key again
   should cancel its prior invocation and restart the complete key sequence.
   Long-running actions must cooperate through `ActionContext.stop_requested()`
   or `ActionContext.wait_until_stopped()`, which observe both application
@@ -942,8 +976,8 @@ executor. A timer rejects a non-positive duration. Its optional completion sound
 accepts the same `.wav`, `.wave`, `.mp3`, `.ogg`, `.oga`, `.flac` and `.opus`
 formats as `sys.audio`, with independently clamped volume.
 
-`ClockRuntime` owns transient timer/stopwatch state under a lock, keyed by
-`(profile, page, key)`. Its scheduler checks running clocks every 0.1 seconds but
+`ClockRuntime` owns transient timer/stopwatch state under a lock, keyed by the
+device-scoped `RuntimeKey`. Its scheduler checks running clocks every 0.1 seconds but
 requests a render only when a displayed second changes, and only the visible
 profile/page is repainted. State continues to advance across page/profile
 switches. Completion is emitted once; its optional sound runs on the separate
@@ -1187,7 +1221,7 @@ must surface through the normal action error status. Both `sys.audio` and
 `sys.wait` opt single-action keys into running feedback.
 
 `sys.audio` sets `restart_on_repress = True`, making its entire containing key
-sequence restartable. Execution controls are scoped by `(profile, page, key)`.
+sequence restartable. Execution controls are scoped by `RuntimeKey`.
 A same-key press signals the prior control and chains its replacement behind the
 prior `finished` event, so the old GStreamer pipeline reaches `NULL` before the
 new invocation starts. Rapid presses cancel queued replacements before they run,
@@ -1928,8 +1962,9 @@ folders** — which is the only way to put a key inside one without cutting and
 pasting it.
 
 Transient state therefore keys on `RuntimeKey` — `(profile, page, folder path,
-key index)` — so the same index inside a folder is a different key from the one
-on its page, and clocks inside a folder keep running while you are elsewhere.
+key index, deck id)` — so the same index inside a folder or on another device is
+a different key from the one on its page, and clocks inside a folder keep running
+while you are elsewhere.
 `_discard_folder_state()` drops every toggle, clock, timer sound, execution
 control and gesture under a folder slot when that folder is cleared, pasted over
 or moved; editing the folder key itself keeps them, so renaming a folder does not
@@ -2500,7 +2535,7 @@ column of controls whose last few pixels are the part you click.
 
 Multi and multi-toggle invocations, plus single actions with
 `running_feedback = True`, are counted from queueing through completion, keyed by
-`(profile, page, key)`. While the count is nonzero, that key shows a `RUN` badge
+the device-scoped `RuntimeKey`. While the count is nonzero, that key shows a `RUN` badge
 and a subtle slow blue breathing halo. Repeated presses increment the count; for
 restartable sequences, canceled running or queued invocations remain counted
 until they finish unwinding, so feedback stays visible across the replacement.
@@ -3399,14 +3434,15 @@ plain string, because nothing about it is ever renewed;
 export on purpose so a configuration moved to another computer in the same
 house still points at the right box.
 
-The profiles menu exports `.lsdconfig` ZIP format v5 with the full JSON
-configuration, including screen-saver and clean-exit display settings, available
-custom key icons, the selected custom exit image and supported files referenced
+The profiles menu exports `.lsdconfig` ZIP format v6 with the full JSON
+configuration, including every device workspace, its screen-saver and clean-exit
+display settings, available custom key icons, custom exit images and files referenced
 by `sys.audio` or the `sound` parameter of `sys.timer`; identical audio content
-is deduplicated even across both actions. Version 5 also preserves Arcade
-Sparks, permanent unlocks, completed challenges and refill state; version 4 is
-still accepted. Audio is limited to 200 MiB per file
-and 500 MiB total, while the exit image is limited to 50 MiB. Built-in `mdi:`
+is deduplicated even across both actions and workspaces. Version 6 deliberately
+clears hardware vendor/product/serial bindings so another computer can assign
+its own devices; version 5 added Arcade Sparks, permanent unlocks, completed
+challenges and refill state, and versions 1–5 remain accepted. Audio is limited
+to 200 MiB per file and 500 MiB total, while exit images share a 50 MiB limit. Built-in `mdi:`
 icons stay as references, and OBS passwords and provider API keys are never
 exported. `close_action` and `editor_width` travel with the configuration like
 `brightness` does — the width is clamped on load and clamped again by the pane
@@ -3415,16 +3451,16 @@ screen is harmless — but the autostart entry never does: it stays local to eac
 computer. Missing, unreadable, unsupported or oversized portable files remain
 local references and produce an export warning.
 
-Import accepts every version in `SUPPORTED_EXPORT_VERSIONS` (v1 to v5),
+Import accepts every version in `SUPPORTED_EXPORT_VERSIONS` (v1 to v6),
 validates archive member paths and size
 limits, restores bundled icons below `CONFIG_DIR/imported-icons`, audio below
-`CONFIG_DIR/imported-audio` and the exit image below
+`CONFIG_DIR/imported-audio` and exit images below
 `CONFIG_DIR/imported-exit-images`, replaces the complete configuration and writes
 the prior configuration to `config.json.bak`. It keeps the destination
 computer's keyring credentials and ignores password fields in old exports, so an
-OBS password must be entered once after moving to a new computer. The controller
-applies imported normal brightness, screen-saver and clean-exit display settings
-immediately before reconnecting OBS.
+OBS password must be entered once after moving to a new computer. The application
+rebuilds every device runtime, applies its imported brightness, screen-saver and
+clean-exit display settings, then reconnects OBS.
 
 ### Portable single-key bundles
 
@@ -3579,7 +3615,7 @@ ignored and you will chase a ghost.
 
 8. **Action work must not starve running feedback.** Keep action, timer-sound and
    render executors separate, count every queued/running invocation per
-   profile/page/key, and pulse only busy keys in the active view. Preserve the
+   device-scoped `RuntimeKey`, and pulse only busy keys in the active view. Preserve the
    complete controller shutdown order: set the stopping signal; stop the clock
    scheduler; clear clock state and signal completion sounds; wake activity and
    clear the pending-render marker; shut down the action executor; shut down the
@@ -3587,18 +3623,20 @@ ignored and you will chase a ghost.
    executor.
 
 9. **Restartable actions must never overlap.** Keep cancellation controls scoped
-   by profile/page/key, cancel the prior same-key invocation and wait for its
+   by device-scoped `RuntimeKey`, cancel the prior same-key invocation and wait for its
    `finished` event before starting the replacement. Long-running actions and
    waits must observe their `ActionContext`; canceled queued replacements must
    exit without executing so rapid presses collapse to the latest invocation.
 
-10. **Portable assets must stay bounded and path-safe.** Keep `.lsdconfig` v1-v4
-   import compatibility while exporting v5, which preserves folder subtrees and
-   Arcade progress.
+10. **Portable assets must stay bounded and path-safe.** Keep `.lsdconfig` v1-v5
+   import compatibility while exporting v6, which preserves every deck workspace,
+   folder subtree and Arcade progress while stripping computer-specific hardware
+   bindings.
    Bundle only supported `sys.audio` files and `sys.timer` `sound` parameters,
    deduplicate audio content across both actions and restore it only below
    `CONFIG_DIR/imported-audio`. Bundle the supported BMP/JPEG/PNG/WebP custom
-   exit image at most once, enforce its 50 MiB limit and restore it only below
+   exit images with content deduplication, enforce their shared 50 MiB limit and
+   restore them only below
    `CONFIG_DIR/imported-exit-images`. Validate every archive path and size before
    extraction. Single-key `.lsdkey` bundles import v1 and export v2 for folder
    support; they follow the same rules and must keep their distinct manifest
@@ -3647,7 +3685,7 @@ ignored and you will chase a ghost.
    restore bounded, run once and told apart from a drag.
 
 14. **Stateful clocks must remain key-scoped and cheap.** Keep countdown and
-   stopwatch state keyed by profile/page/key and pass that identity through
+   stopwatch state keyed by device-scoped `RuntimeKey` and pass that identity through
    `ActionContext`. A single-action `immediate` clock must never occupy an action
    worker. The scheduler may poll at 0.1 seconds but should render only changed
    seconds in the visible view; switching views must not pause state. Move state
@@ -3725,7 +3763,7 @@ ignored and you will chase a ghost.
    the late-appearance and icon-pixmap regression tests.
 
 18. **Press gestures must not leak across keys.** Resolve them on release, keep
-   the pending double-press timer keyed by profile/page/key, and cancel it from
+   the pending double-press timer keyed by device-scoped `RuntimeKey`, and cancel it from
    every path that changes what that index means: key edit, drag/drop swap, page
    or profile change and shutdown. A key with no gesture mode must still run on
    the press, so plain keys keep their current latency. Never make the virtual

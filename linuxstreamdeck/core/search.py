@@ -29,6 +29,8 @@ class KeyLocation:
     path: tuple[int, ...]
     index: int
     key: KeyConfig
+    deck_id: str = "primary"
+    deck_name: str = "Stream Deck"
     profile_name: str = ""
     page_name: str = ""
     trail: tuple[str, ...] = field(default_factory=tuple)
@@ -36,7 +38,10 @@ class KeyLocation:
     def where(self) -> str:
         """Human-readable position, e.g. "Streaming / Live ▸ Scenes / Key 4"."""
         place = " ▸ ".join((self.page_name, *self.trail))
-        return f"{self.profile_name} / {place} / Key {self.index + 1}"
+        return (
+            f"{self.deck_name} / {self.profile_name} / {place} / "
+            f"Key {self.index + 1}"
+        )
 
     def what(self) -> str:
         """What the key is called, or what it does when it has no label."""
@@ -98,11 +103,26 @@ def matches(kc: KeyConfig, query: str) -> bool:
 
 def locations(config: Config):
     """Every configured key, with where it lives."""
-    for profile_index, profile in enumerate(config.profiles):
-        for page_index, page in enumerate(profile.pages):
-            yield from _walk(
-                page, profile_index, page_index, (), (), profile.name, page.name
-            )
+    workspaces = tuple(getattr(config, "decks", ()))
+    if not workspaces:
+        workspaces = (getattr(config, "workspace", config),)
+    for workspace in workspaces:
+        profiles = workspace.profiles
+        deck_id = str(getattr(workspace, "id", "primary"))
+        deck_name = str(getattr(workspace, "name", "Stream Deck"))
+        for profile_index, profile in enumerate(profiles):
+            for page_index, page in enumerate(profile.pages):
+                yield from _walk(
+                    page,
+                    profile_index,
+                    page_index,
+                    (),
+                    (),
+                    profile.name,
+                    page.name,
+                    deck_id,
+                    deck_name,
+                )
 
 
 def _walk(
@@ -113,6 +133,8 @@ def _walk(
     trail: tuple[str, ...],
     profile_name: str,
     page_name: str,
+    deck_id: str = "primary",
+    deck_name: str = "Stream Deck",
 ):
     for raw_index, kc in grid.keys.items():
         try:
@@ -125,6 +147,8 @@ def _walk(
             path=path,
             index=index,
             key=kc,
+            deck_id=deck_id,
+            deck_name=deck_name,
             profile_name=profile_name,
             page_name=page_name,
             trail=trail,
@@ -139,6 +163,8 @@ def _walk(
                 trail + (kc.folder_name(),),
                 profile_name,
                 page_name,
+                deck_id,
+                deck_name,
             )
 
 

@@ -9,8 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 # Opaque key identity supplied by the controller: (profile, page, folder path,
-# key index). Nothing here interprets it.
-ClockKey = tuple[int, int, tuple[int, ...], int]
+# key index, deck id). Nothing here interprets it.
+ClockKey = tuple[int, int, tuple[int, ...], int, str]
 
 KIND_TIMER = "timer"
 KIND_STOPWATCH = "stopwatch"

@@ -123,13 +123,15 @@ on the same hardware as the scene switches.
   short full-deck sequence and spells its name across the keys, using the
   longest form that fits the grid, before loading your configured page.
 - 🔌 **Auto-reconnect & hotplug** — connects to OBS on its own, picks up
-  the deck when you plug it in and reopens a stale HID connection after the
+  every deck when you plug it in and reopens stale HID connections after the
   computer resumes from sleep. Adapts to the deck's own key layout — Mini,
   Original/MK.2, XL,
   Neo or Stream Deck + — and lays the screen savers, startup sequence and exit
-  image out across its real grid. One deck at a time: with several connected it
-  uses the first and tells you so in the status bar. The Pedal has no key
-  displays, so it is not supported.
+  image out across its real grid. Every connected deck remains active at once,
+  with independent profiles, pages, keys, brightness, screen saver and exit
+  display. Choose the deck to edit from the header; hardware serials reconnect
+  each layout to the right device. The Pedal has no key displays, so it is not
+  supported.
 - 🫥 **Keeps running in the status area** — closing the window can leave the deck
   working in the background. Its status icon switches profiles, reopens the
   window and quits.
@@ -220,8 +222,8 @@ on the same hardware as the scene switches.
   put a handful of keys on your deck: recording, streaming, a chapter marker,
   studio mode, a stopwatch and live CPU and disk readings. None need setting up,
   and you can change or remove any of them. Decline it and the deck stays empty.
-- 💾 **Portable configuration backups** — export or import profiles, pages, keys,
-  settings, custom key icons, the custom exit image and referenced playback or
+- 💾 **Portable configuration backups** — export or import every device workspace,
+  profile, page, key, setting, custom key icon, custom exit image and referenced playback or
   timer audio in one file. Arcade Sparks, unlocks and completed challenges travel
   with the same backup.
 - 🕓 **Automatic backups you can roll back to** — earlier configurations are kept
@@ -402,8 +404,12 @@ image out across the grid your deck actually has.
 | Stream Deck XL | 32 | 8 × 4 | ✅ |
 | Stream Deck Pedal | 3 | — | ❌ no key displays |
 
-One deck at a time: with several connected it uses the first and says so in the
-status bar.
+Multiple Stream Decks can be connected and used at the same time. The device
+selector in the header changes only the workspace shown in the editor; it does
+not stop actions, rendering or games already running on another deck. Device
+workspaces can be renamed, and a disconnected workspace can be forgotten from
+the adjacent menu. Configuration exports preserve every workspace but omit the
+computer-specific hardware binding, so imported decks can be assigned afresh.
 
 On a **Stream Deck +**, a row of dial buttons appears under the key grid. Each
 dial takes its own action list for turning left, turning right and pushing, and
@@ -1221,30 +1227,31 @@ you want to keep it.
 Use the profiles menu (⋮) in the header to choose **Export configuration** or
 **Import configuration**.
 
-- **Export** creates a portable `.lsdconfig` ZIP archive. Format v5 contains the
-  full JSON configuration including folder keys and everything inside them,
+- **Export** creates a portable `.lsdconfig` ZIP archive. Format v6 contains
+  every device workspace, including its profiles, folder keys and everything inside them,
   custom key icons, supported audio referenced by
   **Play audio file** or a countdown timer's completion sound, screen saver and
-  after-exit display settings, the selected custom exit image, Deck Sparks,
+  after-exit display settings, every custom exit image, Deck Sparks,
   permanent game unlocks, completed Spark Challenges, and non-secret
-  OBS settings, but never the OBS password or provider API keys.
+  OBS settings, but never hardware serial bindings, the OBS password or provider
+  API keys.
   Identical audio files are stored once, even when both actions reference the
   same content. Each audio file is limited to 200 MiB and bundled audio to
-  500 MiB total; the custom exit image is limited to 50 MiB. Built-in Material
+  500 MiB total; custom exit images share a 50 MiB limit. Built-in Material
   Design Icons remain lightweight `mdi:` references because they ship with
   LinuxStreamDeck. Missing or oversized files, and files with an unsupported
   extension, keep their original local reference and produce an export warning.
-- **Import** replaces all current profiles, pages, keys and settings after you
+- **Import** replaces all current device workspaces, profiles, pages, keys and settings after you
   confirm the warning. The previous configuration is saved as
   `~/.config/linuxstreamdeck/config.json.bak`. Bundled custom icons and audio are
   restored under `~/.config/linuxstreamdeck/imported-icons/` and
-  `~/.config/linuxstreamdeck/imported-audio/`; a bundled custom exit image is
+  `~/.config/linuxstreamdeck/imported-audio/`; bundled custom exit images are
   restored under `~/.config/linuxstreamdeck/imported-exit-images/`. Archive paths
   and sizes are validated before files are written. Brightness, screen saver,
   after-exit display and OBS settings are applied immediately, and OBS reconnects
-  with the imported settings. The current v5 plus older v1-v4 exports are
-  accepted; an older LinuxStreamDeck refuses a v5 file rather than silently
-  dropping Arcade progress. The import keeps this computer's keyring credentials and ignores
+  with the imported settings. The current v6 plus older v1-v5 exports are
+  accepted; an older LinuxStreamDeck refuses a v6 file rather than silently
+  dropping additional device workspaces. The import keeps this computer's keyring credentials and ignores
   password fields in older exports. When moving to another computer, enter the
   OBS password and any provider API keys again.
 

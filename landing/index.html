@@ -151,6 +151,15 @@
         </p>
       </article>
       <article>
+        <div class="mark">▦</div>
+        <h3>Every Stream Deck, active at once</h3>
+        <p>
+          Connect several devices and each keeps its own profiles, pages, keys,
+          brightness and display behaviour. The header selector changes the
+          editor, not what the other decks are doing.
+        </p>
+      </article>
+      <article>
         <div class="mark">⌘</div>
         <h3>Built for Wayland, not around it</h3>
         <p>
@@ -658,10 +667,12 @@ chmod +x LinuxStreamDeck-X.Y.Z-x86_64.AppImage &amp;&amp; ./LinuxStreamDeck-X.Y.
           </p>
           <p>
             Export the whole configuration as a <code>.lsdconfig</code> bundle
-            that carries your icons, your audio files and your exit image, or
+            that carries every device workspace, your icons, audio files and
+            exit images, or
             right-click one key and export just that as a <code>.lsdkey</code>.
             Passwords, API keys and tokens are <b>never</b> exported: a machine
-            you move to enters its own.
+            you move to enters its own. Hardware serial bindings stay local too,
+            so the imported workspaces can attach to the new machine's decks.
           </p>
         </div>
 
@@ -694,7 +705,8 @@ chmod +x LinuxStreamDeck-X.Y.Z-x86_64.AppImage &amp;&amp; ./LinuxStreamDeck-X.Y.
     <p class="sub">
       The layout is read from the device, so screen savers, the startup
       sequence and a custom exit image are laid out across whatever grid you
-      really have.
+      really have. Multiple connected decks remain active simultaneously; use
+      the header selector to configure each independent workspace.
     </p>
     <div class="scroll-x"><table class="spec">
       <tr><th>Device</th><th>Keys</th><th>Grid</th><th>Status</th></tr>
@@ -708,8 +720,9 @@ chmod +x LinuxStreamDeck-X.Y.Z-x86_64.AppImage &amp;&amp; ./LinuxStreamDeck-X.Y.
     <div class="note">
       Being straight about this: only the 15-key Original has been run on real
       hardware. Every other model is covered by an automated simulation of its
-      real geometry, which is not the same thing. If you have one of the others,
-      a bug report is genuinely useful.
+      real geometry, and multi-device assignment/reconnection is also simulated.
+      That is not the same as mixed physical hardware. If you have one of the
+      others, a bug report is genuinely useful.
     </div>
   </div>
 </section>

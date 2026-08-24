@@ -29,6 +29,7 @@ class ScreenSaverSettingsDialog(Adw.Window):
             default_height=760,
         )
         self.app = app
+        self.deck_id = app.config.selected_deck_id
         self._previewing = False
         self._closing = False
         self._exit_image_path = app.config.exit_display.image_path
@@ -268,7 +269,10 @@ class ScreenSaverSettingsDialog(Adw.Window):
         )
 
     def _on_screensaver_event(self, _topic: str, data: dict) -> None:
-        if not self.get_visible():
+        if (
+            not self.get_visible()
+            or data.get("deck_id", self.deck_id) != self.deck_id
+        ):
             return
         self._previewing = bool(data.get("active") and data.get("preview"))
         self.preview.set_label(

@@ -203,12 +203,16 @@ class FolderNavigationTests(unittest.TestCase):
 
     def test_a_physical_press_opens_and_leaves_a_folder(self) -> None:
         """Both edges of a physical press, as the deck read thread sends them."""
-        self.bus.emit("deck.key", index=3, pressed=True)
-        self.bus.emit("deck.key", index=3, pressed=False)
+        self.bus.emit("deck.key", deck_id="primary", index=3, pressed=True)
+        self.bus.emit("deck.key", deck_id="primary", index=3, pressed=False)
         self.assertEqual(self.controller.folder_path, (3,))
 
-        self.bus.emit("deck.key", index=FOLDER_BACK_INDEX, pressed=True)
-        self.bus.emit("deck.key", index=FOLDER_BACK_INDEX, pressed=False)
+        self.bus.emit(
+            "deck.key", deck_id="primary", index=FOLDER_BACK_INDEX, pressed=True
+        )
+        self.bus.emit(
+            "deck.key", deck_id="primary", index=FOLDER_BACK_INDEX, pressed=False
+        )
         self.assertEqual(self.controller.folder_path, ())
 
     def test_a_screen_saver_wake_press_does_not_open_a_folder(self) -> None:

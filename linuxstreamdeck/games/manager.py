@@ -142,9 +142,13 @@ class GameManager:
         # who never open Games should not pay for two idle audio workers.
         self._sound = sound_player
         self._arcade_sound = arcade_sound or (lambda _cue: None)
-        bus.subscribe("deck.disconnected", self._on_deck_disconnected)
-        bus.subscribe("deck.connected", self._on_deck_connected)
-        bus.subscribe("arcade.state", self._on_arcade_state)
+        self._subscriptions = (
+            ("deck.disconnected", self._on_deck_disconnected),
+            ("deck.connected", self._on_deck_connected),
+            ("arcade.state", self._on_arcade_state),
+        )
+        for topic, callback in self._subscriptions:
+            bus.subscribe(topic, callback)
 
     @property
     def active(self) -> bool:
@@ -291,6 +295,9 @@ class GameManager:
     def shutdown(self) -> None:
         self._shutdown.set()
         self._stop.set()
+        for topic, callback in self._subscriptions:
+            self.bus.unsubscribe(topic, callback)
+        self._subscriptions = ()
         with self._lock:
             thread = self._thread
         if thread is not None and thread is not threading.current_thread():

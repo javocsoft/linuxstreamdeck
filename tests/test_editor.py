@@ -160,6 +160,41 @@ class ScreenSaverActivityTests(unittest.TestCase):
         self.assertEqual(calls[-1], ("select", 6))
 
 
+class WindowDefaultSizeTests(unittest.TestCase):
+    def test_the_default_width_keeps_the_complete_application_name_visible(
+        self,
+    ) -> None:
+        from linuxstreamdeck.ui.window import (
+            DEFAULT_WINDOW_HEIGHT,
+            DEFAULT_WINDOW_WIDTH,
+        )
+
+        self.assertEqual(DEFAULT_WINDOW_WIDTH, 1040)
+        self.assertEqual(DEFAULT_WINDOW_HEIGHT, 560)
+        source = inspect.getsource(MainWindow.__init__)
+        self.assertIn(
+            "self.set_default_size(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)",
+            source,
+        )
+
+    def test_device_labels_do_not_change_width_when_hardware_connects(self) -> None:
+        window = SimpleNamespace(
+            app=SimpleNamespace(
+                config=SimpleNamespace(
+                    decks=(
+                        SimpleNamespace(name="Stream Deck Original"),
+                        SimpleNamespace(name="Studio XL"),
+                    )
+                )
+            )
+        )
+
+        self.assertEqual(
+            MainWindow._deck_labels(window),
+            ["Stream Deck Original", "Studio XL"],
+        )
+
+
 class GridHintWidthTests(unittest.TestCase):
     """The hint under the grid must never be wider than the grid itself.
 

@@ -115,6 +115,35 @@ class PortableAudioTests(unittest.TestCase):
         self.assertEqual(audio_path, timer_path)
         self.assertTrue(Path(timer_path).is_file())
 
+    def test_every_workspace_and_its_assets_survive_a_portable_round_trip(
+        self,
+    ) -> None:
+        source = self._config(self.audio)
+        second_audio = self.root / "second.wav"
+        second_audio.write_bytes(b"second workspace audio")
+        second = source.add_workspace("Studio XL")
+        second.pages[0].set_key(
+            3,
+            KeyConfig(
+                kind=KIND_SINGLE,
+                action="sys.audio",
+                params={"file": str(second_audio), "volume": 60},
+            ),
+        )
+        bundle = self.root / "multiple-decks.lsdconfig"
+
+        exported = source.export_bundle(bundle)
+        restored = Config()
+        imported = restored.import_bundle(bundle)
+
+        self.assertEqual(exported.bundled_audio, 2)
+        self.assertEqual(imported.restored_audio, 2)
+        self.assertEqual(len(restored.decks), 2)
+        first_path = Path(restored.decks[0].pages[0].key(0).params["file"])
+        second_path = Path(restored.decks[1].pages[0].key(3).params["file"])
+        self.assertEqual(first_path.read_bytes(), b"portable audio")
+        self.assertEqual(second_path.read_bytes(), b"second workspace audio")
+
     def test_import_rejects_an_audio_path_outside_its_bundle_directory(
         self,
     ) -> None:
@@ -125,9 +154,9 @@ class PortableAudioTests(unittest.TestCase):
         with zipfile.ZipFile(original) as archive:
             manifest = archive.read(EXPORT_MANIFEST_FILE)
             raw = json.loads(archive.read(EXPORT_CONFIG_FILE))
-        raw["profiles"][0]["pages"][0]["keys"]["0"]["params"][
-            "file"
-        ] = f"{EXPORT_AUDIO_PREFIX}../outside.mp3"
+        raw["decks"][0]["profiles"][0]["pages"][0]["keys"]["0"][
+            "params"
+        ]["file"] = f"{EXPORT_AUDIO_PREFIX}../outside.mp3"
         with zipfile.ZipFile(malicious, "w") as archive:
             archive.writestr(EXPORT_MANIFEST_FILE, manifest)
             archive.writestr(EXPORT_CONFIG_FILE, json.dumps(raw))
