@@ -245,6 +245,35 @@ class NeonJackpotRenderTests(unittest.TestCase):
         dim_key = render_keys(dim, (72, 72))[engine.slots.bank_key]
         self.assertIsNotNone(ImageChops.difference(bright_key, dim_key).getbbox())
 
+    def test_jackpot_celebration_animates_every_key_and_its_button(self) -> None:
+        engine = NeonJackpotEngine(
+            game_layout(15, 5),
+            rng=_OutcomeRandom(("seven", "seven", "seven")),
+            now=0.0,
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(max(engine._stop_times) + 0.01)
+        first = render_keys(
+            engine.snapshot(engine._effect_started + 0.23),
+            (72, 72),
+        )
+        second = render_keys(
+            engine.snapshot(engine._effect_started + 0.47),
+            (72, 72),
+        )
+
+        changed = [
+            index
+            for index, (before, after) in enumerate(zip(first, second))
+            if ImageChops.difference(before, after).getbbox() is not None
+        ]
+        self.assertEqual(changed, list(range(15)))
+        jackpot_key = engine.slots.jackpot_key
+        self.assertIsNotNone(
+            ImageChops.difference(first[jackpot_key], second[jackpot_key]).getbbox()
+        )
+
     def test_every_supported_geometry_renders_a_complete_cabinet(self) -> None:
         for keys, columns in ((8, 4), (15, 5), (32, 8)):
             with self.subTest(keys=keys):

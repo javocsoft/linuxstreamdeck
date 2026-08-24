@@ -179,6 +179,85 @@ def _ambient_key(index: int, size: tuple[int, int]) -> Image.Image:
     return image
 
 
+def _jackpot_deck_effect(
+    images: list[Image.Image],
+    snapshot: NeonJackpotSnapshot,
+    size: tuple[int, int],
+) -> list[Image.Image]:
+    """One coordinated coin shower and light chase across the whole deck."""
+    key_width, key_height = size
+    columns = snapshot.layout.columns
+    rows = snapshot.layout.rows
+    deck_width = columns * key_width
+    deck_height = rows * key_height
+    canvas = Image.new("RGB", (deck_width, deck_height), CABINET)
+    for index, image in enumerate(images):
+        canvas.paste(
+            image,
+            ((index % columns) * key_width, (index // columns) * key_height),
+        )
+
+    progress = snapshot.effect_progress
+    overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    glow = (math.sin(progress * math.tau * 2.0) + 1.0) / 2.0
+    draw.rectangle(
+        (0, 0, deck_width, deck_height),
+        fill=(255, 184, 24, round(7 + glow * 13)),
+    )
+
+    # Deterministic paths keep the animation reproducible while different
+    # speeds, pitches and apparent rotations make it read as a shower rather
+    # than a repeated grid of dots.
+    coin_count = max(28, snapshot.layout.key_count * 2)
+    base_radius = max(3, min(size) // 15)
+    for coin in range(coin_count):
+        speed = 1.28 + (coin % 7) * 0.075
+        fall = (progress * speed + (coin * 0.173) % 1.0) % 1.0
+        x = (coin * 97 + coin * coin * 13) % max(1, deck_width)
+        y = round(-base_radius + fall * (deck_height + base_radius * 2))
+        turn = abs(math.sin(progress * math.tau * 5.0 + coin * 1.37))
+        half_width = max(2, round(base_radius * (0.30 + turn * 0.70)))
+        radius = base_radius + coin % 3 - 1
+        draw.ellipse(
+            (x - half_width, y - radius, x + half_width, y + radius),
+            fill=(255, 199, 42, 220),
+            outline=(255, 246, 170, 245),
+            width=max(1, base_radius // 3),
+        )
+        highlight_x = x - max(1, half_width // 3)
+        draw.line(
+            (highlight_x, y - radius // 2, highlight_x, y + radius // 3),
+            fill=(255, 255, 220, 210),
+            width=1,
+        )
+
+    composite = Image.alpha_composite(canvas.convert("RGBA"), overlay).convert("RGB")
+    result: list[Image.Image] = []
+    border_width = max(2, min(size) // 24)
+    for index in range(snapshot.layout.key_count):
+        left = (index % columns) * key_width
+        top = (index // columns) * key_height
+        tile = composite.crop((left, top, left + key_width, top + key_height))
+        tile_draw = ImageDraw.Draw(tile)
+        chase = (
+            math.sin(progress * math.tau * 3.0 + index * 0.83) + 1.0
+        ) / 2.0
+        colour = (
+            255,
+            round(154 + chase * 96),
+            round(35 + chase * 130),
+        )
+        tile_draw.rounded_rectangle(
+            (1, 1, key_width - 2, key_height - 2),
+            radius=max(5, min(size) // 10),
+            outline=colour,
+            width=border_width,
+        )
+        result.append(tile)
+    return result
+
+
 def _control_key(snapshot: NeonJackpotSnapshot, index: int, size) -> Image.Image | None:
     slots = snapshot.slots
     if index == slots.back_key:
@@ -220,18 +299,23 @@ def _control_key(snapshot: NeonJackpotSnapshot, index: int, size) -> Image.Image
             size=size,
             bg="#6a5112" if flashing else "#173d30" if paying else "#102d25",
             center_text=str(snapshot.display_credits),
-            label="CREDITS",
+            label="JACKPOT!" if paying and snapshot.jackpot_win else "CREDITS",
             badge=badge,
             text_color="#fff3a8" if flashing else GOLD,
             active=flashing,
         )
     if index == slots.jackpot_key:
+        won = snapshot.phase == PHASE_CELEBRATE and snapshot.jackpot_win
+        flash = won and math.sin(snapshot.effect_progress * math.tau * 4.0) >= 0.0
         return renderer.compose(
             size=size,
-            bg="#3d3010",
+            bg="#d99b08" if flash else "#5b4210" if won else "#3d3010",
             icon_path="mdi:crown",
-            label=f"Jack {snapshot.jackpot}",
-            icon_color=GOLD,
+            label="JACKPOT!" if won else f"Jack {snapshot.jackpot}",
+            badge=f"+{snapshot.last_win}" if won else "",
+            icon_color="#251500" if flash else "#fff3a8" if won else GOLD,
+            text_color="#251500" if flash else GOLD,
+            active=flash,
         )
     if index == slots.info_key:
         text = "NUDGE" if snapshot.nudges else f"WIN {snapshot.last_win}" if snapshot.last_win else snapshot.paytable_hint
@@ -277,6 +361,9 @@ def render_neon_jackpot_keys(
             else:
                 image = _control_key(snapshot, index, size) or _ambient_key(index, size)
             images.append(image)
+
+        if snapshot.phase == PHASE_CELEBRATE and snapshot.jackpot_win:
+            images = _jackpot_deck_effect(images, snapshot, size)
 
         if snapshot.phase == PHASE_RESULTS:
             free = [index for index in range(snapshot.layout.key_count) if index not in lobby_controls]
@@ -360,5 +447,23 @@ def neon_jackpot_hud(
                 free,
                 font=value,
                 fill=CYAN,
+            )
+        if snapshot.phase == PHASE_CELEBRATE and snapshot.jackpot_win:
+            chase = (math.sin(snapshot.effect_progress * math.tau * 4.0) + 1.0) / 2.0
+            marquee = (255, round(170 + 85 * chase), round(50 + 150 * chase))
+            stroke = max(2, height // 35)
+            draw.rounded_rectangle(
+                (1, 1, width - 2, height - 2),
+                radius=max(8, height // 9),
+                outline=marquee,
+                width=stroke,
+            )
+            banner = "JACKPOT!"
+            banner_width = draw.textlength(banner, font=value)
+            draw.text(
+                (width - banner_width - 16, height - 25),
+                banner,
+                font=value,
+                fill=marquee,
             )
         return image
