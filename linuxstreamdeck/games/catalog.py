@@ -57,7 +57,7 @@ GAMES = (
     GameInfo(
         "neon_jackpot",
         "Neon Jackpot",
-        "Spin three neon reels, use holds and nudges, and chase the jackpot.",
+        "Spin neon reels with holds, nudges, suspense and cinematic jackpots.",
         minimum_keys=8,
     ),
 )

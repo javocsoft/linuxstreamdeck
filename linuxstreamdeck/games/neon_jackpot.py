@@ -65,6 +65,9 @@ PAYTABLE_HINTS = (
 MAX_REEL_SPEED = 4.5
 MAX_BRAKE_SPEED = 8.0
 REEL_STAGGER_SECONDS = 0.25
+WAGER_SECONDS = 0.34
+ANTICIPATION_GAP_SECONDS = 0.62
+REEL_IMPACT_SECONDS = 0.28
 
 # Celebration length, delay before the first synthesized coin reaches the
 # tray, and number of audible coin strikes.  The credit key uses the same
@@ -72,8 +75,19 @@ REEL_STAGGER_SECONDS = 0.25
 # separate arbitrary animation.
 PAYOUT_VISUALS = {
     "win": (1.20, 0.35, 8),
-    "bonus": (1.55, 0.33, 14),
-    "jackpot": (2.45, 0.75, 24),
+    "star_win": (1.35, 0.38, 10),
+    "bell_win": (1.45, 0.40, 11),
+    "diamond_win": (1.75, 0.48, 14),
+    "wild_win": (1.90, 0.60, 16),
+    "bonus": (2.35, 0.72, 20),
+    "jackpot": (4.20, 1.52, 36),
+}
+
+SYMBOL_WIN_CUES = {
+    "star": "star_win",
+    "bell": "bell_win",
+    "diamond": "diamond_win",
+    "wild": "wild_win",
 }
 
 
@@ -179,6 +193,8 @@ class NeonJackpotSnapshot:
     credits: int
     display_credits: int
     credit_pulse: float
+    wager_progress: float
+    wager_amount: int
     bet: int
     jackpot: int
     high_score: int
@@ -188,6 +204,9 @@ class NeonJackpotSnapshot:
     reel_positions: tuple[int, int, int]
     reel_stopped: tuple[bool, bool, bool]
     reel_offsets: tuple[float, float, float]
+    reel_impacts: tuple[float, float, float]
+    anticipation: bool
+    anticipation_progress: float
     held_reels: tuple[int, ...]
     nudges: int
     free_spins: int
@@ -197,6 +216,7 @@ class NeonJackpotSnapshot:
     paytable_hint: str
     winning_symbol: str
     jackpot_win: bool
+    celebration: str
     effect_progress: float
 
 
@@ -245,6 +265,16 @@ class NeonJackpotEngine:
         self._segment_travel = [0.0, 0.0, 0.0]
         self._reel_speeds = [0.0, 0.0, 0.0]
         self._spin_started = float(now)
+        self._wager_started = float(now)
+        self._wager_amount = 0
+        self._spin_sound_announced = True
+        self._reel_stopped_at = [-1e9, -1e9, -1e9]
+        self._anticipation_active = False
+        self._anticipation_announced = False
+        self._anticipation_started = float(now)
+        self._anticipation_duration = 0.0
+        self._anticipation_travel = 0.0
+        self._anticipation_remaining = 0.0
         self._effect_started = float(now)
         self._effect_deadline = float(now)
         self._payout_cue = ""
@@ -318,14 +348,23 @@ class NeonJackpotEngine:
         now = float(now)
         events: list[EngineEvent] = []
         if self.phase == PHASE_SPINNING:
+            if not self._spin_sound_announced and now >= self._spin_started:
+                self._spin_sound_announced = True
+                events.append(EngineEvent(cue="spin"))
             for reel, stop_at in enumerate(self._stop_times):
                 if self._stopped[reel] or now < stop_at:
                     continue
                 self._stopped[reel] = True
                 self._reels[reel] = self._targets[reel]
+                self._reel_stopped_at[reel] = now
+                if reel == 2:
+                    self._anticipation_active = False
                 if not self._stop_announced[reel]:
                     self._stop_announced[reel] = True
-                    events.append(EngineEvent(cue="reel_stop"))
+                    events.append(EngineEvent(cue=f"reel_stop_{reel + 1}"))
+            if self._should_anticipate(now):
+                self._start_anticipation(now)
+                events.append(EngineEvent(cue="anticipation"))
             if all(self._stopped):
                 events.extend(self._settle(now, allow_nudge=True))
         elif self.phase == PHASE_CELEBRATE and now >= self._effect_deadline:
@@ -357,6 +396,33 @@ class NeonJackpotEngine:
         if self.phase == PHASE_CELEBRATE:
             duration = max(0.001, self._effect_deadline - self._effect_started)
             effect_progress = max(0.0, min(1.0, (now - self._effect_started) / duration))
+        wager_progress = -1.0
+        if (
+            self.phase == PHASE_SPINNING
+            and self._wager_amount
+            and now <= self._spin_started
+        ):
+            wager_progress = max(
+                0.0,
+                min(1.0, (now - self._wager_started) / WAGER_SECONDS),
+            )
+        reel_impacts = tuple(
+            (
+                max(0.0, min(1.0, (now - stopped_at) / REEL_IMPACT_SECONDS))
+                if 0.0 <= now - stopped_at < REEL_IMPACT_SECONDS
+                else -1.0
+            )
+            for stopped_at in self._reel_stopped_at
+        )
+        anticipation_progress = 0.0
+        if self._anticipation_active and self._anticipation_duration > 0.0:
+            anticipation_progress = max(
+                0.0,
+                min(
+                    1.0,
+                    (now - self._anticipation_started) / self._anticipation_duration,
+                ),
+            )
         display_credits, credit_pulse = self._credit_display(now)
         return NeonJackpotSnapshot(
             phase=self.phase,
@@ -367,6 +433,8 @@ class NeonJackpotEngine:
             credits=self.credits,
             display_credits=display_credits,
             credit_pulse=credit_pulse,
+            wager_progress=wager_progress,
+            wager_amount=self._wager_amount,
             bet=self.bet,
             jackpot=self.jackpot,
             high_score=self.high_score,
@@ -376,6 +444,9 @@ class NeonJackpotEngine:
             reel_positions=tuple(positions),  # type: ignore[arg-type]
             reel_stopped=tuple(self._stopped),  # type: ignore[arg-type]
             reel_offsets=tuple(offsets),  # type: ignore[arg-type]
+            reel_impacts=reel_impacts,  # type: ignore[arg-type]
+            anticipation=self._anticipation_active,
+            anticipation_progress=anticipation_progress,
             held_reels=tuple(sorted(self._holds or self._spin_holds)),
             nudges=self.nudges,
             free_spins=self.free_spins,
@@ -389,6 +460,7 @@ class NeonJackpotEngine:
             ),
             winning_symbol=self.winning_symbol,
             jackpot_win=self.jackpot_win,
+            celebration=self._payout_cue,
             effect_progress=effect_progress,
         )
 
@@ -426,6 +498,11 @@ class NeonJackpotEngine:
         self._current_free = False
         self._paytable_page = -1
         self._payout_cue = ""
+        self._wager_amount = 0
+        self._spin_sound_announced = True
+        self._reel_stopped_at = [-1e9, -1e9, -1e9]
+        self._anticipation_active = False
+        self._anticipation_announced = False
         self._reels = ["cherry", "lemon", "bell"]
         self._targets = list(self._reels)
         self._target_positions = [self._strip_index(symbol) for symbol in self._targets]
@@ -443,9 +520,11 @@ class NeonJackpotEngine:
         if not free and self.credits < self.bet:
             self.phase = PHASE_RESULTS
             return (EngineEvent(cue="game_over"),)
+        wager = 0
         if free:
             self.free_spins -= 1
         else:
+            wager = self.bet
             self.credits -= self.bet
             self.jackpot += max(1, self.bet // 2)
         self.phase = PHASE_SPINNING
@@ -467,14 +546,21 @@ class NeonJackpotEngine:
             self._strip_index(symbol) for symbol in self._targets
         ]
         settings = DIFFICULTIES[self.difficulty]
-        self._spin_started = float(now)
+        self._wager_started = float(now)
+        self._wager_amount = wager
+        self._spin_started = float(now) + (WAGER_SECONDS if wager else 0.0)
+        self._spin_sound_announced = not bool(wager)
         self._stopped = [reel in self._spin_holds for reel in range(3)]
         self._stop_announced = list(self._stopped)
+        self._reel_stopped_at = [-1e9, -1e9, -1e9]
+        self._anticipation_active = False
+        self._anticipation_announced = False
+        self._anticipation_duration = 0.0
         self._total_steps = [0, 0, 0]
-        self._segment_started = [float(now)] * 3
+        self._segment_started = [self._spin_started] * 3
         self._segment_travel = [0.0, 0.0, 0.0]
         self._reel_speeds = [0.0, 0.0, 0.0]
-        self._stop_times = [float(now)] * 3
+        self._stop_times = [self._spin_started] * 3
         previous_duration = 0.0
         for reel, factor in enumerate((0.76, 0.96, 1.16)):
             if self._stopped[reel]:
@@ -486,16 +572,21 @@ class NeonJackpotEngine:
             duration = max(
                 settings.spin_seconds * factor,
                 total_steps / MAX_REEL_SPEED,
-                previous_duration + REEL_STAGGER_SECONDS,
+                previous_duration
+                + (
+                    ANTICIPATION_GAP_SECONDS
+                    if reel == 2 and self._pair_can_win(*self._targets[:2])
+                    else REEL_STAGGER_SECONDS
+                ),
             )
             self._total_steps[reel] = total_steps
             self._reel_speeds[reel] = total_steps / duration
-            self._stop_times[reel] = float(now) + duration
+            self._stop_times[reel] = self._spin_started + duration
             previous_duration = duration
-        return (EngineEvent(cue="spin"),)
+        return (EngineEvent(cue="bet" if wager else "spin"),)
 
     def _brake(self, reel: int | None, now: float) -> tuple[EngineEvent, ...]:
-        if reel is None or self._stopped[reel]:
+        if reel is None or self._stopped[reel] or float(now) < self._spin_started:
             return ()
         earliest = self._spin_started + 0.38 + reel * 0.08
         current_steps = self._travel_at(reel, now)
@@ -509,6 +600,8 @@ class NeonJackpotEngine:
         new_stop = float(now) + duration
         if new_stop >= self._stop_times[reel]:
             return ()
+        if reel == 2:
+            self._anticipation_active = False
         # Start a new constant-speed segment from the exact current position;
         # changing the rate without this anchor would make the strip jump.
         self._segment_travel[reel] = current_steps
@@ -559,7 +652,15 @@ class NeonJackpotEngine:
         self.phase = PHASE_CELEBRATE
         self._effect_started = float(now)
         bonus = symbol == "bolt" and bool(factor)
-        cue = "jackpot" if jackpot else "bonus" if bonus else "win" if reward else "lose"
+        cue = (
+            "jackpot"
+            if jackpot
+            else "bonus"
+            if bonus
+            else SYMBOL_WIN_CUES.get(symbol, "win")
+            if reward
+            else "lose"
+        )
         self._payout_cue = cue
         effect_seconds = PAYOUT_VISUALS.get(cue, (0.62, 0.0, 0))[0]
         self._effect_deadline = float(now) + effect_seconds
@@ -618,6 +719,20 @@ class NeonJackpotEngine:
         )
 
     def _travel_at(self, reel: int, now: float) -> float:
+        if reel == 2 and self._anticipation_active:
+            progress = max(
+                0.0,
+                min(
+                    1.0,
+                    (float(now) - self._anticipation_started)
+                    / max(0.001, self._anticipation_duration),
+                ),
+            )
+            eased = 2.0 * progress - progress * progress
+            return min(
+                self._total_steps[reel],
+                self._anticipation_travel + self._anticipation_remaining * eased,
+            )
         elapsed = max(0.0, float(now) - self._segment_started[reel])
         return min(
             self._segment_travel[reel] + elapsed * self._reel_speeds[reel],
@@ -649,6 +764,36 @@ class NeonJackpotEngine:
         coin_phase = position % 1.0
         pulse = max(0.0, 1.0 - coin_phase / 0.62)
         return min(self.credits, base + paid), pulse
+
+    def _should_anticipate(self, now: float) -> bool:
+        return (
+            not self._anticipation_active
+            and not self._anticipation_announced
+            and self.phase == PHASE_SPINNING
+            and float(now) >= self._spin_started
+            and self._stopped[0]
+            and self._stopped[1]
+            and not self._stopped[2]
+            and self._pair_can_win(self._reels[0], self._reels[1])
+            and self._stop_times[2] > float(now)
+        )
+
+    def _start_anticipation(self, now: float) -> None:
+        current = self._travel_at(2, now)
+        remaining = max(0.001, self._total_steps[2] - current)
+        speed = max(0.1, self._reel_speeds[2])
+        duration = max(0.80, min(1.90, 2.0 * remaining / speed))
+        self._anticipation_active = True
+        self._anticipation_announced = True
+        self._anticipation_started = float(now)
+        self._anticipation_duration = duration
+        self._anticipation_travel = current
+        self._anticipation_remaining = remaining
+        self._stop_times[2] = float(now) + duration
+
+    @staticmethod
+    def _pair_can_win(first: str, second: str) -> bool:
+        return first == second or "wild" in (first, second)
 
     def _aligned_steps(self, reel: int, minimum: float) -> int:
         size = len(DISPLAY_STRIP)

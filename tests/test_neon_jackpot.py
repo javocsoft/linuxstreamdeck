@@ -15,6 +15,7 @@ from linuxstreamdeck.games.neon_jackpot import (
     PHASE_CELEBRATE,
     PHASE_READY,
     PHASE_SPINNING,
+    WAGER_SECONDS,
     NeonJackpotEngine,
     slot_layout,
 )
@@ -162,8 +163,68 @@ class NeonJackpotEngineTests(unittest.TestCase):
         engine.dial(0, "press", 1, 0.2)
         self.assertEqual(engine.phase, PHASE_SPINNING)
         before = engine._stop_times[0]
-        engine.dial(1, "press", 1, 0.5)
+        engine.dial(1, "press", 1, engine._spin_started + 0.15)
         self.assertLess(engine._stop_times[0], before)
+
+    def test_paid_spin_animates_the_wager_before_starting_the_motor(self) -> None:
+        engine = self._engine()
+
+        events = engine.press(engine.slots.spin_key, 1.0)
+
+        self.assertEqual([event.cue for event in events], ["bet"])
+        self.assertEqual(engine._spin_started, 1.0 + WAGER_SECONDS)
+        middle = engine.snapshot(1.0 + WAGER_SECONDS / 2)
+        self.assertAlmostEqual(middle.wager_progress, 0.5)
+        self.assertEqual(middle.wager_amount, engine.bet)
+        self.assertEqual(engine.snapshot(engine._spin_started + 0.01).wager_progress, -1.0)
+        motor = engine.tick(engine._spin_started + 0.01)
+        self.assertIn("spin", {event.cue for event in motor})
+
+    def test_matching_first_reels_trigger_fair_decelerating_anticipation(self) -> None:
+        engine = self._engine(("lemon", "lemon", "star"))
+        engine.press(engine.slots.spin_key, 1.0)
+        targets = tuple(engine._targets)
+        engine.tick(engine._stop_times[0] + 0.01)
+        before = engine._stop_times[2]
+
+        events = engine.tick(engine._stop_times[1] + 0.01)
+
+        self.assertIn("anticipation", {event.cue for event in events})
+        self.assertTrue(engine.snapshot(engine._anticipation_started).anticipation)
+        self.assertGreater(engine._stop_times[2], before)
+        quarter = engine._anticipation_started + engine._anticipation_duration * 0.25
+        middle = engine._anticipation_started + engine._anticipation_duration * 0.50
+        late = engine._anticipation_started + engine._anticipation_duration * 0.75
+        first_distance = engine._travel_at(2, middle) - engine._travel_at(2, quarter)
+        second_distance = engine._travel_at(2, late) - engine._travel_at(2, middle)
+        self.assertGreater(first_distance, second_distance)
+        engine.tick(engine._stop_times[2] + 0.01)
+        self.assertEqual(tuple(engine._reels), targets)
+
+    def test_unrelated_first_reels_do_not_fake_anticipation(self) -> None:
+        engine = self._engine(("star", "bell", "diamond"))
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(engine._stop_times[0] + 0.01)
+
+        events = engine.tick(engine._stop_times[1] + 0.01)
+
+        self.assertNotIn("anticipation", {event.cue for event in events})
+        self.assertFalse(engine.snapshot(engine._stop_times[1] + 0.02).anticipation)
+
+    def test_reels_have_distinct_stop_cues_and_short_impact_windows(self) -> None:
+        engine = self._engine(("star", "bell", "diamond"))
+        engine.press(engine.slots.spin_key, 1.0)
+        cues = []
+        for reel in range(3):
+            moment = engine._stop_times[reel] + 0.01
+            cues.extend(event.cue for event in engine.tick(moment))
+            impact = engine.snapshot(moment + 0.05).reel_impacts[reel]
+            self.assertGreaterEqual(impact, 0.0)
+            self.assertLess(impact, 1.0)
+
+        self.assertTrue(
+            {"reel_stop_1", "reel_stop_2", "reel_stop_3"}.issubset(cues)
+        )
 
     def test_bet_cycles_only_through_values_the_bank_can_cover(self) -> None:
         engine = self._engine()
@@ -226,6 +287,27 @@ class NeonJackpotRenderTests(unittest.TestCase):
         self.assertGreater(durations["bonus"], durations["win"])
         self.assertGreater(durations["jackpot"], durations["bonus"])
 
+    def test_extended_machine_soundscape_is_bundled(self) -> None:
+        durations = {}
+        for name in (
+            "bet",
+            "spin",
+            "anticipation",
+            "reel-stop-1",
+            "reel-stop-2",
+            "reel-stop-3",
+            "star-win",
+            "bell-win",
+            "diamond-win",
+            "wild-win",
+        ):
+            with wave.open(str(ASSET_DIR / f"{name}.wav"), "rb") as sound:
+                durations[name] = sound.getnframes() / sound.getframerate()
+
+        self.assertGreater(durations["spin"], 2.0)
+        self.assertGreater(durations["anticipation"], 1.5)
+        self.assertGreater(durations["reel-stop-3"], durations["reel-stop-1"])
+
     def test_credit_key_flashes_without_changing_the_payout_step(self) -> None:
         engine = NeonJackpotEngine(
             game_layout(15, 5),
@@ -274,6 +356,85 @@ class NeonJackpotRenderTests(unittest.TestCase):
             ImageChops.difference(first[jackpot_key], second[jackpot_key]).getbbox()
         )
 
+    def test_jackpot_cinematic_has_blackout_777_title_and_coin_acts(self) -> None:
+        engine = NeonJackpotEngine(
+            game_layout(15, 5),
+            rng=_OutcomeRandom(("seven", "seven", "seven")),
+            now=0.0,
+        )
+        engine.press(engine.layout.start_key, 0.0)
+        engine.press(engine.slots.spin_key, 1.0)
+        engine.tick(max(engine._stop_times) + 0.01)
+        moments = (0.05, 0.15, 0.29, 0.58)
+        frames = [
+            render_keys(
+                engine.snapshot(
+                    engine._effect_started
+                    + PAYOUT_VISUALS["jackpot"][0] * progress
+                ),
+                (72, 72),
+            )
+            for progress in moments
+        ]
+
+        for before, after in zip(frames, frames[1:]):
+            self.assertTrue(
+                any(
+                    ImageChops.difference(first, second).getbbox() is not None
+                    for first, second in zip(before, after)
+                )
+            )
+
+    def test_wager_token_crosses_the_deck_before_the_reels_move(self) -> None:
+        engine = NeonJackpotEngine(game_layout(15, 5), rng=random.Random(8), now=0.0)
+        engine.press(engine.layout.start_key, 0.0)
+        engine.press(engine.slots.spin_key, 1.0)
+        first = render_keys(engine.snapshot(1.05), (72, 72))
+        second = render_keys(engine.snapshot(1.25), (72, 72))
+
+        self.assertTrue(
+            any(
+                ImageChops.difference(before, after).getbbox() is not None
+                for before, after in zip(first, second)
+            )
+        )
+        self.assertEqual(engine.snapshot(1.20).reel_offsets, (0.0, 0.0, 0.0))
+
+    def test_each_valuable_symbol_has_a_full_deck_celebration(self) -> None:
+        cases = (
+            ("star", "star_win"),
+            ("bell", "bell_win"),
+            ("diamond", "diamond_win"),
+            ("wild", "wild_win"),
+            ("bolt", "bonus"),
+        )
+        for symbol, celebration in cases:
+            with self.subTest(symbol=symbol):
+                engine = NeonJackpotEngine(
+                    game_layout(15, 5),
+                    rng=_OutcomeRandom((symbol, symbol, symbol)),
+                    now=0.0,
+                )
+                engine.press(engine.layout.start_key, 0.0)
+                engine.press(engine.slots.spin_key, 1.0)
+                engine.tick(max(engine._stop_times) + 0.01)
+                duration = PAYOUT_VISUALS[celebration][0]
+                first = render_keys(
+                    engine.snapshot(engine._effect_started + duration * 0.28),
+                    (72, 72),
+                )
+                second = render_keys(
+                    engine.snapshot(engine._effect_started + duration * 0.54),
+                    (72, 72),
+                )
+
+                self.assertEqual(engine.snapshot(engine._effect_started).celebration, celebration)
+                changed = sum(
+                    ImageChops.difference(before, after).getbbox() is not None
+                    for before, after in zip(first, second)
+                )
+                self.assertEqual(changed, 15)
+
     def test_every_supported_geometry_renders_a_complete_cabinet(self) -> None:
         for keys, columns in ((8, 4), (15, 5), (32, 8)):
             with self.subTest(keys=keys):
@@ -284,6 +445,47 @@ class NeonJackpotRenderTests(unittest.TestCase):
                 self.assertTrue(all(image.size == (72, 72) for image in images))
                 self.assertGreater(len({image.tobytes() for image in images}), 4)
 
+    def test_transient_effects_render_on_every_supported_geometry(self) -> None:
+        for keys, columns in ((8, 4), (15, 5), (32, 8)):
+            with self.subTest(keys=keys):
+                engine = NeonJackpotEngine(
+                    game_layout(keys, columns),
+                    rng=_OutcomeRandom(("lemon", "lemon", "star")),
+                    now=0.0,
+                )
+                engine.press(engine.layout.start_key, 0.0)
+                engine.press(engine.slots.spin_key, 1.0)
+                wager = render_keys(
+                    engine.snapshot(1.0 + WAGER_SECONDS * 0.55),
+                    (72, 72),
+                )
+                engine.tick(engine._stop_times[0] + 0.01)
+                engine.tick(engine._stop_times[1] + 0.01)
+                anticipation = render_keys(
+                    engine.snapshot(
+                        engine._anticipation_started
+                        + engine._anticipation_duration * 0.45
+                    ),
+                    (72, 72),
+                )
+
+                jackpot = NeonJackpotEngine(
+                    game_layout(keys, columns),
+                    rng=_OutcomeRandom(("seven", "seven", "seven")),
+                    now=0.0,
+                )
+                jackpot.press(jackpot.layout.start_key, 0.0)
+                jackpot.press(jackpot.slots.spin_key, 1.0)
+                jackpot.tick(max(jackpot._stop_times) + 0.01)
+                cinematic = render_keys(
+                    jackpot.snapshot(jackpot._effect_started + 1.25),
+                    (72, 72),
+                )
+
+                for frame in (wager, anticipation, cinematic):
+                    self.assertEqual(len(frame), keys)
+                    self.assertTrue(all(image.size == (72, 72) for image in frame))
+
     def test_spinning_reel_frame_moves_without_changing_the_outcome(self) -> None:
         engine = NeonJackpotEngine(
             game_layout(15, 5),
@@ -293,8 +495,14 @@ class NeonJackpotRenderTests(unittest.TestCase):
         engine.press(engine.layout.start_key, 0.0)
         engine.press(engine.slots.spin_key, 0.1)
         targets = tuple(engine._targets)
-        first = render_keys(engine.snapshot(0.2), (72, 72))[engine.slots.reel_keys[0]]
-        second = render_keys(engine.snapshot(0.24), (72, 72))[engine.slots.reel_keys[0]]
+        first = render_keys(
+            engine.snapshot(engine._spin_started + 0.10),
+            (72, 72),
+        )[engine.slots.reel_keys[0]]
+        second = render_keys(
+            engine.snapshot(engine._spin_started + 0.14),
+            (72, 72),
+        )[engine.slots.reel_keys[0]]
 
         self.assertEqual(tuple(engine._targets), targets)
         self.assertIsNotNone(ImageChops.difference(first, second).getbbox())
@@ -319,8 +527,8 @@ class NeonJackpotRenderTests(unittest.TestCase):
         engine.press(engine.layout.start_key, 0.0)
         engine.press(engine.slots.spin_key, 0.1)
         speed = engine._reel_speeds[0]
-        before = 0.1 + 0.999 / speed
-        after = 0.1 + 1.001 / speed
+        before = engine._spin_started + 0.999 / speed
+        after = engine._spin_started + 1.001 / speed
 
         frames = [
             render_keys(engine.snapshot(moment), (72, 72))

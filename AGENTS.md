@@ -1561,6 +1561,16 @@ Start, difficulty, sound, record and Back. Their rules differ:
   credits, use 35%/25%/16% nudge chances and 2.25/1.95/1.72-second base spins;
   Hard doubles rewards. The highest bankroll is the record.
 
+  A paid spin first exposes a bounded `WAGER_SECONDS` presentation phase: the
+  bet and jackpot accounting is already committed, but reel motion and its
+  motor cue begin only when that phase finishes. If the first two predetermined
+  stops are compatible with a three-symbol match, the third reel enters a
+  bounded ease-out anticipation phase; this changes only its presentation time,
+  never the target strip position. Each stop records its own short impact
+  window. The snapshot carries wager progress, three impact strengths,
+  anticipation progress and a stable celebration tier so physical keys, the
+  virtual deck and the Plus HUD render the same coordinated sequence.
+
 Neon Relay's difficulty tuple is load-bearing rather than cosmetic:
 
 | Difficulty | Initial/floor seconds per tile | Sector acceleration | Pre-aligned route tiles | Starting shields | Route light |
@@ -1618,7 +1628,10 @@ coverage only; no Plus game control has been tested on physical hardware.
 Neon Jackpot's Plus HUD shows its three symbols, fictional bank, bet, jackpot,
 result and free-spin multiplier. Dial 0 turns through affordable bets and pushes
 Spin; dials 1-3 brake their corresponding moving reel, or push to hold/nudge it
-between spins. These controls have simulation coverage only too.
+between spins. Its deck renderer also owns the Bet-to-Jackpot wager token, reel
+impact waves, focused third-reel anticipation, symbol-specific celebrations and
+the four-act jackpot blackout/777/title/coin-payout sequence. These controls
+have simulation coverage only too.
 
 `games/render.py` dispatches engine snapshots to the Mole Smash renderer or the
 eight `*_render.py` modules, and sends the same Pillow images to physical and
@@ -1660,9 +1673,11 @@ Neon Relay owns exactly `crash.wav`, `crystal.wav`, `gate.wav`, `go.wav`,
 `stasis.wav` and `upgrade.wav` under `assets/games/neon_relay/`; its license,
 deterministic generator mapping, cue map and package-data pattern must move in
 lockstep.
-Neon Jackpot owns exactly `bonus.wav`, `brake.wav`, `game-over.wav`, `hold.wav`,
-`jackpot.wav`, `lose.wav`, `nudge.wav`, `reel-stop.wav`, `select.wav`,
-`spin.wav`, `start.wav` and `win.wav` below `assets/games/neon_jackpot/`.
+Neon Jackpot owns exactly `anticipation.wav`, `bell-win.wav`, `bet.wav`,
+`bonus.wav`, `brake.wav`, `diamond-win.wav`, `game-over.wav`, `hold.wav`,
+`jackpot.wav`, `lose.wav`, `nudge.wav`, `reel-stop-1.wav`, `reel-stop-2.wav`,
+`reel-stop-3.wav`, `select.wav`, `spin.wav`, `star-win.wav`, `start.wav`,
+`wild-win.wav` and `win.wav` below `assets/games/neon_jackpot/`.
 Its generated sprites, exact deterministic WAV set, license, cue map and package
 data patterns must remain isolated and move together.
 
@@ -1691,7 +1706,9 @@ pins the manager's exclusive Plus-dial routing. `tests/test_classic_games.py`
 pins exact per-game asset isolation and persisted settings for all nine;
 `tests/test_neon_jackpot.py` pins its minimum geometry, adaptive reel layouts,
 predetermined outcomes/braking, one-spin holds, one-shot nudge, bolt bonus,
-Plus controls, sprites and representative key/HUD rendering. Finally,
+delayed paid-spin wager, fair anticipation, distinct reel impacts, tiered
+celebrations, jackpot stages, expanded sounds, Plus controls, sprites and
+representative 8/15/32-key and HUD rendering. Finally,
 `tests/test_invariants.py` drives all nine dispatch paths through BASIC font
 and shared-`RENDER_LOCK` checks.
 
@@ -3771,7 +3788,10 @@ ignored and you will chase a ghost.
    strip press. Neon Jackpot must refuse layouts below eight display keys; keep
    its 4x2/5x3/8x4 reel/control layouts, predetermined outcomes despite braking,
    two one-spin holds, one-shot nudge, fictional credits/bets/jackpot, bolt free
-   spins/multiplier and Plus reel controls. It must never add real-money,
+   spins/multiplier and Plus reel controls. Preserve its committed Bet-to-Jackpot
+   wager phase, outcome-neutral third-reel anticipation, three distinct impact
+   windows, symbol-tier celebrations and four-act jackpot sequence. It must never
+   add real-money,
    payment or cash-out behaviour. Draw under the shared
    `RENDER_LOCK` with BASIC fonts. Keep every game's cue map, exact WAV set,
    asset license, generator output and package-data entry isolated below that

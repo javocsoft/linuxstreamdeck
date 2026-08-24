@@ -282,8 +282,17 @@ def game_preview() -> None:
     )
     engine.press(engine.layout.start_key, 0.0)
     engine.press(engine.slots.spin_key, 0.1)
-    engine.tick(3.0)
-    images = render_keys(engine.snapshot(3.22), (96, 96))
+    settled_at = 0.1
+    snapshot = engine.snapshot(settled_at)
+    for step in range(1, 201):
+        settled_at = 0.1 + step * 0.05
+        engine.tick(settled_at)
+        snapshot = engine.snapshot(settled_at)
+        if all(snapshot.reel_stopped):
+            break
+    else:
+        raise RuntimeError("Neon Jackpot preview did not settle")
+    images = render_keys(engine.snapshot(settled_at + 0.22), (96, 96))
 
     key, gap, columns = 96, 10, 5
     canvas = Image.new(

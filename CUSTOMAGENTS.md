@@ -122,7 +122,9 @@ maintenance contract.
   reveal/flag/mine/result states, Tic-Tac-Toe player/AI/line/results, and Colour
   Mastermind peg/clue/solution/results, and Neon Relay route/spark/crystal/
   crash/recovery/upgrade/Overdrive/results states, plus Neon Jackpot reel
-  motion/braking, holds, nudges, paytable, wins, bonus, jackpot and results.
+  motion/braking, wager flight, third-reel anticipation, stop impacts, holds,
+  nudges, paytable, symbol-tier wins, bonus, every cinematic jackpot act and
+  results.
   They run on Mini, Neo,
   Original and XL,
   with Neon Jackpot deliberately skipped on the unsupported Mini, including

@@ -68,11 +68,12 @@ importing the package reaches configuration code, and this must never touch the
 real configuration. See AGENTS.md section 6.
 
 The normal key pictures go through `renderer.compose()` **offscreen**, the game
-preview is a deterministic seeded Neon Jackpot snapshot, including its original
-symbol sprites, passed through the real engine and render dispatcher, and the
-screen-saver picture uses its real frame renderer. They are never screenshots
-of a running window. The application is single-instance, so launching it to
-photograph it leaves a stale, cached view (AGENTS.md section 5.5).
+preview follows a deterministic seeded Neon Jackpot spin to settlement, then
+passes its real celebration snapshot, including the original symbol sprites,
+through the engine and render dispatcher. The screen-saver picture uses its real
+frame renderer. They are never screenshots of a running window. The application
+is single-instance, so launching it to photograph it leaves a stale, cached view
+(AGENTS.md section 5.5).
 `app-window.png` is the one exception: every generation copies the repository's
 hand-taken `docs/screenshot.png`.
 

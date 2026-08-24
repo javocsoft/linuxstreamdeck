@@ -356,8 +356,17 @@ def _game_snapshots() -> dict[str, tuple[Image.Image, ...]]:
     jackpot = NeonJackpotEngine(layout, sound_enabled=False, rng=random.Random(11))
     jackpot.press(layout.start_key, 0.0)
     jackpot.press(jackpot.slots.spin_key, 0.1)
-    jackpot.tick(3.0)
-    snapshots["Neon Jackpot"] = jackpot.snapshot(3.22)
+    settled_at = 0.1
+    jackpot_snapshot = jackpot.snapshot(settled_at)
+    for step in range(1, 201):
+        settled_at = 0.1 + step * 0.05
+        jackpot.tick(settled_at)
+        jackpot_snapshot = jackpot.snapshot(settled_at)
+        if all(jackpot_snapshot.reel_stopped):
+            break
+    else:
+        raise RuntimeError("Neon Jackpot preview did not settle")
+    snapshots["Neon Jackpot"] = jackpot.snapshot(settled_at + 0.22)
 
     return {
         name: tuple(render_keys(snapshot, (72, 72)))

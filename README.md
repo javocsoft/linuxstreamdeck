@@ -1068,6 +1068,16 @@ directly on the keys:
   three symbols per reel. A six-key Mini is not supported and the app explains
   the eight-key minimum instead of starting the game.
 
+  Every paid spin now sends an animated coin from Bet to the growing jackpot
+  before the reels start. If the first two reels leave a real chance of a match,
+  the cabinet focuses its light and sound on the deliberately slower third reel;
+  this suspense never changes the result chosen at the start of the spin. Each
+  reel lands with its own sound, bounce and light wave. Stars, bells, diamonds,
+  WILDs and free-spin bolts have distinct full-deck celebrations, while a
+  jackpot becomes a four-act sequence of blackout, giant 777, a deck-wide
+  JACKPOT reveal and a coin-filled payout. All cabinet sounds are original,
+  generated assets bundled with the game.
+
 On Stream Deck +, score, moves, pairs, time, clues, progress and other live game
 state use the LCD strip where appropriate, leaving the keys to each game's board
 and controls; the same HUD appears below the virtual deck. Neon Relay also turns

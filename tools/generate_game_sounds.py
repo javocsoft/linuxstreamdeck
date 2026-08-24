@@ -102,6 +102,26 @@ def coin_payout(count: int, *, seed: int, pace: float) -> list[float]:
     return [max(-1.0, min(1.0, sample)) for sample in output]
 
 
+def slot_motor(seconds: float, *, seed: int = 601) -> list[float]:
+    """A sustained motor and slowing mechanical ratchet for the reel bed."""
+    rng = random.Random(seed)
+    count = max(1, round(float(seconds) * RATE))
+    samples: list[float] = []
+    ratchet_phase = 0.0
+    motor_phase = 0.0
+    for index in range(count):
+        progress = index / count
+        fade = min(1.0, progress / 0.035, (1.0 - progress) / 0.08)
+        motor_frequency = 142.0 - progress * 24.0
+        motor_phase += math.tau * motor_frequency / RATE
+        ratchet_frequency = 25.0 - progress * 8.0
+        ratchet_phase = (ratchet_phase + ratchet_frequency / RATE) % 1.0
+        ratchet = math.exp(-ratchet_phase * 30.0) * rng.uniform(-1.0, 1.0)
+        hum = math.sin(motor_phase) * 0.08 + math.sin(motor_phase * 2.03) * 0.035
+        samples.append(max(-1.0, min(1.0, (hum + ratchet * 0.12) * fade)))
+    return samples
+
+
 def write(game_id: str, name: str, samples: list[float]) -> None:
     directory = SOUND_ROOT / game_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -235,16 +255,39 @@ def main() -> None:
             tone(0.13, (880.0, 1320.0), volume=0.24),
             gap=0.012,
         ),
+        "slot-bet.wav": join(
+            tone(0.055, (1480.0, 2220.0), volume=0.23, fall=1.6),
+            tone(0.07, (1760.0, 2640.0), volume=0.21, fall=1.8),
+            tone(0.09, (988.0, 1480.0), volume=0.22, fall=1.7),
+            gap=0.035,
+        ),
         "slot-spin.wav": join(
-            glide(0.12, 180.0, 520.0, 0.18),
-            tone(0.26, (155.0, 310.0), volume=0.14, noise=0.16, fall=0.25, seed=91),
+            glide(0.14, 170.0, 510.0, 0.17),
+            slot_motor(2.15),
             gap=0.0,
         ),
         "slot-brake.wav": glide(0.09, 620.0, 210.0, 0.18),
-        "slot-stop.wav": join(
+        "slot-stop-1.wav": join(
             tone(0.045, (105.0, 158.0), volume=0.34, noise=0.12, fall=1.8, seed=92),
-            tone(0.055, (660.0, 990.0), volume=0.13, fall=1.0),
+            tone(0.065, (523.0, 784.0), volume=0.15, fall=1.0),
             gap=0.0,
+        ),
+        "slot-stop-2.wav": join(
+            tone(0.045, (112.0, 168.0), volume=0.35, noise=0.12, fall=1.8, seed=93),
+            tone(0.065, (659.0, 988.0), volume=0.16, fall=1.0),
+            gap=0.0,
+        ),
+        "slot-stop-3.wav": join(
+            tone(0.055, (120.0, 180.0), volume=0.37, noise=0.13, fall=1.8, seed=94),
+            tone(0.085, (784.0, 1175.0), volume=0.18, fall=0.9),
+            gap=0.0,
+        ),
+        "slot-anticipation.wav": join(
+            glide(1.28, 330.0, 990.0, 0.16),
+            tone(0.12, (988.0, 1480.0), volume=0.17, fall=0.5),
+            tone(0.12, (1175.0, 1760.0), volume=0.19, fall=0.5),
+            tone(0.18, (1318.0, 1976.0), volume=0.21, fall=0.8),
+            gap=0.018,
         ),
         "slot-hold.wav": tone(0.075, (440.0, 880.0), volume=0.18, fall=0.75),
         "slot-nudge.wav": join(
@@ -259,24 +302,53 @@ def main() -> None:
             coin_payout(8, seed=301, pace=0.085),
             gap=0.015,
         ),
+        "slot-star-win.wav": join(
+            tone(0.06, (988.0, 1976.0), volume=0.20),
+            tone(0.07, (1318.0, 2637.0), volume=0.23),
+            tone(0.18, (1760.0, 2637.0, 3520.0), volume=0.24),
+            coin_payout(10, seed=321, pace=0.078),
+            gap=0.018,
+        ),
+        "slot-bell-win.wav": join(
+            tone(0.10, (523.0, 1046.0, 1568.0), volume=0.24, fall=0.55),
+            tone(0.20, (659.0, 1318.0, 1976.0), volume=0.25, fall=0.48),
+            coin_payout(11, seed=341, pace=0.076),
+            gap=0.028,
+        ),
+        "slot-diamond-win.wav": join(
+            tone(0.08, (1480.0, 2960.0), volume=0.20, fall=0.55),
+            tone(0.08, (1976.0, 3952.0), volume=0.22, fall=0.55),
+            tone(0.24, (2637.0, 3952.0, 5274.0), volume=0.24, fall=0.50),
+            coin_payout(14, seed=361, pace=0.070),
+            gap=0.024,
+        ),
+        "slot-wild-win.wav": join(
+            *(tone(0.07, (frequency, frequency * 2.0), volume=0.21)
+              for frequency in (659.0, 831.0, 988.0, 1318.0)),
+            tone(0.24, (1568.0, 1976.0, 2637.0), volume=0.24, fall=0.55),
+            coin_payout(16, seed=381, pace=0.067),
+            gap=0.018,
+        ),
         "slot-lose.wav": join(
             glide(0.11, 300.0, 210.0, 0.17),
             tone(0.12, (145.0, 218.0), volume=0.15, fall=1.4),
             gap=0.012,
         ),
         "slot-bonus.wav": join(
+            glide(0.30, 330.0, 1320.0, 0.20),
             tone(0.06, (784.0, 1568.0), volume=0.21),
             tone(0.06, (988.0, 1976.0), volume=0.23),
-            tone(0.18, (1318.0, 1976.0, 2637.0), volume=0.25),
-            coin_payout(14, seed=401, pace=0.072),
+            tone(0.22, (1318.0, 1976.0, 2637.0), volume=0.25),
+            coin_payout(20, seed=401, pace=0.066),
             gap=0.012,
         ),
         "slot-jackpot.wav": join(
-            *(tone(0.07, (frequency, frequency * 1.5), volume=0.23)
-              for frequency in (523.0, 659.0, 784.0, 988.0, 1175.0)),
-            tone(0.32, (1046.0, 1568.0, 2093.0), volume=0.27, fall=0.65),
-            coin_payout(24, seed=501, pace=0.060),
-            gap=0.014,
+            *(tone(0.10, (frequency, frequency * 1.5), volume=0.23)
+              for frequency in (523.0, 659.0, 784.0, 988.0, 1175.0, 1318.0)),
+            tone(0.38, (1046.0, 1568.0, 2093.0), volume=0.27, fall=0.55),
+            tone(0.36, (1318.0, 1976.0, 2637.0), volume=0.26, fall=0.62),
+            coin_payout(36, seed=501, pace=0.064),
+            gap=0.022,
         ),
         "slot-start.wav": join(
             glide(0.10, 330.0, 880.0, 0.19),
@@ -373,17 +445,25 @@ def main() -> None:
             "upgrade.wav": "relay-upgrade.wav",
         },
         "neon_jackpot": {
+            "anticipation.wav": "slot-anticipation.wav",
+            "bell-win.wav": "slot-bell-win.wav",
+            "bet.wav": "slot-bet.wav",
             "bonus.wav": "slot-bonus.wav",
             "brake.wav": "slot-brake.wav",
+            "diamond-win.wav": "slot-diamond-win.wav",
             "game-over.wav": "slot-game-over.wav",
             "hold.wav": "slot-hold.wav",
             "jackpot.wav": "slot-jackpot.wav",
             "lose.wav": "slot-lose.wav",
             "nudge.wav": "slot-nudge.wav",
-            "reel-stop.wav": "slot-stop.wav",
+            "reel-stop-1.wav": "slot-stop-1.wav",
+            "reel-stop-2.wav": "slot-stop-2.wav",
+            "reel-stop-3.wav": "slot-stop-3.wav",
             "select.wav": "select.wav",
             "spin.wav": "slot-spin.wav",
+            "star-win.wav": "slot-star-win.wav",
             "start.wav": "slot-start.wav",
+            "wild-win.wav": "slot-wild-win.wav",
             "win.wav": "slot-win.wav",
         },
     }
