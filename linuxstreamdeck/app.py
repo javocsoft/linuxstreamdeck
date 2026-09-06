@@ -83,6 +83,10 @@ class LinuxStreamDeckApp:
         self._arcade_alerts: list[dict] = []
         self._decks: dict[str, DeckManager] = {}
         self._controllers: dict[str, DeckController] = {}
+        # At most one workspace can be painted in the GTK virtual deck. None
+        # while the window is hidden/minimized avoids preparing frames nobody
+        # can see without changing any physical Stream Deck animation.
+        self._virtual_screensaver_deck_id: str | None = None
 
         # Asked before loading, which is what creates the file: a first run is
         # the one moment an empty deck is worth offering to fill.
@@ -169,6 +173,9 @@ class LinuxStreamDeckApp:
             deck_id=workspace.id,
             enumerate_devices=False,
             reconnect_callback=self._wake_fleet,
+            virtual_screensaver_visible=(
+                self._virtual_screensaver_deck_id == workspace.id
+            ),
         )
         # Remembered geometry makes the virtual deck faithful before the
         # physical device is plugged in during this session.
@@ -208,11 +215,15 @@ class LinuxStreamDeckApp:
 
     def _rebuild_deck_runtimes(self) -> None:
         """Rebind controllers after a full import or backup restoration."""
+        virtual_visible = self._virtual_screensaver_deck_id is not None
         for controller in tuple(self._controllers.values()):
             controller.shutdown()
         self.fleet.stop()
         self._controllers.clear()
         self._decks.clear()
+        self._virtual_screensaver_deck_id = (
+            self.config.selected_deck_id if virtual_visible else None
+        )
         self.fleet = DeckFleet(
             self.bus,
             self.config,
@@ -500,6 +511,15 @@ class LinuxStreamDeckApp:
         self.window.set_visible(True)
         self.window.present()
 
+    def set_virtual_screensaver_visible(self, visible: bool) -> None:
+        """Route virtual saver frames only to the workspace on screen."""
+        target = self.config.selected_deck_id if visible else None
+        if target == self._virtual_screensaver_deck_id:
+            return
+        self._virtual_screensaver_deck_id = target
+        for deck_id, deck in tuple(self._decks.items()):
+            deck.set_virtual_screensaver_visible(deck_id == target)
+
     def select_profile(self, index: int) -> None:
         """Switch profile from the status icon, respecting unsaved key edits."""
         if self.window is not None:
@@ -515,6 +535,8 @@ class LinuxStreamDeckApp:
             return False
         self.config.selected_deck_id = deck_id
         self.config.save()
+        if self._virtual_screensaver_deck_id is not None:
+            self.set_virtual_screensaver_visible(True)
         workspace = self.config.workspace
         self.bus.emit(
             "deck.selection_changed",
@@ -549,6 +571,8 @@ class LinuxStreamDeckApp:
         if not self.config.remove_workspace(deck_id):
             return False
         self.config.save()
+        if self._virtual_screensaver_deck_id is not None:
+            self.set_virtual_screensaver_visible(True)
         self.bus.emit(
             "deck.workspace_removed",
             deck_id=deck_id,

@@ -132,6 +132,8 @@ result:
 - contains `key_count` correctly sized RGB images for the requested grid;
 - changes visibly over time;
 - uses a brightness from 1 through the requested independent intensity;
+- returns the exact intentional delay in `FRAME_DELAYS` for that style, with
+  every installed style represented in that mapping;
 - renders under the shared `RENDER_LOCK`; and
 - keeps `ImageFont.Layout.BASIC` for the `LinuxStreamDeck` title.
 

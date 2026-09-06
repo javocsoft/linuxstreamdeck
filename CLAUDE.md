@@ -68,7 +68,11 @@ of truth; everything here is Claude-specific and additive.
   false after the OBS event worker is joined. Preserve `_output_lock` and the
   independent record/stream generations so a response from the request socket
   cannot overwrite a newer callback from the event socket. See AGENTS.md §3
-  and §5.
+  and §5. Preserve each style's intentional frame delay, changed-key physical
+  writes and raw-RGB `Gdk.MemoryTexture` virtual path. Only the selected,
+  visible, non-minimized workspace may prepare virtual frames; an offline hidden
+  workspace must wait without rendering, while hiding the window must never stop
+  a connected physical animation.
 - Keep hiding to the status area reversible: `hides_on_close()` is the only
   decision point and must still require an explicit-quit check, the configured
   action and a registered icon. Hide by returning `True` from `close-request`

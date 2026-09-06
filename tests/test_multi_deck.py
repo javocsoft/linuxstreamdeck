@@ -391,6 +391,35 @@ class FleetGameOwnershipTests(unittest.TestCase):
         self.assertIn("Stop Neon Jackpot", messages[0])
 
 
+class VirtualDeckVisibilityTests(unittest.TestCase):
+    def test_only_the_selected_visible_workspace_prepares_saver_frames(
+        self,
+    ) -> None:
+        from linuxstreamdeck.app import LinuxStreamDeckApp
+
+        class Endpoint:
+            def __init__(self) -> None:
+                self.visible = []
+
+            def set_virtual_screensaver_visible(self, visible):
+                self.visible.append(visible)
+
+        app = LinuxStreamDeckApp.__new__(LinuxStreamDeckApp)
+        first = Endpoint()
+        second = Endpoint()
+        app.config = SimpleNamespace(selected_deck_id="first")
+        app._decks = {"first": first, "second": second}
+        app._virtual_screensaver_deck_id = None
+
+        app.set_virtual_screensaver_visible(True)
+        app.config.selected_deck_id = "second"
+        app.set_virtual_screensaver_visible(True)
+        app.set_virtual_screensaver_visible(False)
+
+        self.assertEqual(first.visible, [True, False, False])
+        self.assertEqual(second.visible, [False, True, False])
+
+
 class DeckGeometryTests(unittest.TestCase):
     """Full-deck images are split along the deck's real column count.
 

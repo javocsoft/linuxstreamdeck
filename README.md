@@ -741,6 +741,12 @@ want the authentic glyphs, install one: `sudo apt install fonts-noto-cjk`. The
 LinuxStreamDeck does not drag in 91 MB of fonts. **Light intensity** ranges from 5 to
 100% and is independent of the normal deck brightness.
 
+Each effect uses a refresh rate matched to its motion, and LinuxStreamDeck avoids
+resending unchanged keys or preparing an on-screen copy that is hidden,
+minimized or showing another device. The physical animation keeps running when
+its window is hidden; an offline workspace with no visible virtual deck simply
+waits until it has somewhere to display frames.
+
 **Preview now** starts the selected effect immediately on the physical and
 virtual decks, even when automatic activation is disabled. It also works without
 physical hardware, so every style can be checked on screen. Changing the

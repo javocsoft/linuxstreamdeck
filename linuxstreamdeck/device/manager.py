@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from io import BytesIO
 
 from PIL import Image
 from StreamDeck.Transport.Transport import TransportError
@@ -163,6 +162,7 @@ class DeckManager:
         deck_id: str = "primary",
         enumerate_devices: bool = True,
         reconnect_callback=None,
+        virtual_screensaver_visible: bool = True,
     ) -> None:
         self.bus = bus
         self.deck_id = str(deck_id or "primary")
@@ -215,6 +215,15 @@ class DeckManager:
         self._screensaver_suppressed = False
         self._screensaver_preview: tuple[str, int] | None = None
         self._screensaver_brightness: int | None = None
+        # The physical animation is independent of the GTK window. RGB frames
+        # for the virtual deck, however, are useful only while this workspace
+        # is the visible one. An Event makes that decision safe to read from
+        # the dedicated screen-saver thread.
+        self._virtual_screensaver_visible = threading.Event()
+        if virtual_screensaver_visible:
+            self._virtual_screensaver_visible.set()
+        self._screensaver_physical_pixels: tuple[bytes | None, ...] = ()
+        self._screensaver_virtual_pixels: tuple[bytes, ...] = ()
         self._last_activity = time.monotonic()
         self._suppressed_keys: set[int] = set()
         self._exit_display_mode = (
@@ -231,6 +240,22 @@ class DeckManager:
     @property
     def screensaver_active(self) -> bool:
         return self._screensaver_active.is_set()
+
+    def set_virtual_screensaver_visible(self, visible: bool) -> None:
+        """Enable frames for the one virtual deck the window can display."""
+        if self._virtual_screensaver_visible.is_set() == bool(visible):
+            return
+        if visible:
+            self._virtual_screensaver_visible.set()
+        else:
+            self._virtual_screensaver_visible.clear()
+        # Re-entering the window or selecting this workspace needs one complete
+        # frame even when the effect happened to remain pixel-identical.
+        self._screensaver_virtual_pixels = ()
+
+    def _screensaver_has_output(self) -> bool:
+        """Whether a frame can reach physical hardware or the visible UI."""
+        return self.connected or self._virtual_screensaver_visible.is_set()
 
     # ---------- lifecycle ----------
 
@@ -432,6 +457,7 @@ class DeckManager:
             self.image_size = image_size
             self.dial_count = dials
             self.touch_size = touch_size
+            self._screensaver_physical_pixels = ()
         self._clear_open_failures()
         self.record_activity()
         model = str(dev.deck_type())
@@ -561,6 +587,7 @@ class DeckManager:
             # No device means no encoders: leaving a stale count behind would
             # keep the touchscreen renderer drawing for hardware that is gone.
             had_dials, self.dial_count = self.dial_count, 0
+            self._screensaver_physical_pixels = ()
         if deck is not None:
             try:
                 deck.set_key_callback(None)
@@ -887,6 +914,8 @@ class DeckManager:
             style, intensity, preview = selection
             started = time.monotonic()
             self._screensaver_brightness = None
+            self._screensaver_physical_pixels = ()
+            self._screensaver_virtual_pixels = ()
             self._screensaver_active.set()
             self.bus.emit(
                 "deck.screensaver",
@@ -901,6 +930,12 @@ class DeckManager:
                     if current is None:
                         break
                     style, intensity, preview = current
+                    # An offline workspace outside the visible window has no
+                    # destination. Keep its idle state without burning CPU on
+                    # frames that cannot be displayed anywhere.
+                    if not self._screensaver_has_output():
+                        self._stop.wait(0.2)
+                        continue
                     frame_started = time.monotonic()
                     frame = screensaver_frame(
                         style,
@@ -922,6 +957,8 @@ class DeckManager:
                 self._stop.wait(0.5)
             finally:
                 self._screensaver_active.clear()
+                self._screensaver_physical_pixels = ()
+                self._screensaver_virtual_pixels = ()
                 self._restore_brightness()
                 self.bus.emit(
                     "deck.screensaver",
@@ -964,14 +1001,20 @@ class DeckManager:
         return None
 
     def _show_screensaver_frame(self, frame: ScreenSaverFrame) -> None:
+        virtual_visible = self._virtual_screensaver_visible.is_set()
+        pixels: tuple[bytes, ...] | None = None
         with self._lock:
             deck = self.deck
-            if (
+            physical_ready = (
                 deck is not None
                 and not self._reconnect_requested.is_set()
                 and self._screensaver_active.is_set()
-            ):
-                physical_ready = True
+            )
+            if physical_ready or virtual_visible:
+                # One RGB extraction serves unchanged-key detection and the
+                # virtual deck. It replaces fifteen PNG compressions per frame.
+                pixels = tuple(image.tobytes() for image in frame.images)
+            if physical_ready:
                 try:
                     from StreamDeck.ImageHelpers import PILHelper
                 except Exception:
@@ -1001,6 +1044,12 @@ class DeckManager:
                         )
                         physical_ready = False
                 if physical_ready:
+                    previous = self._screensaver_physical_pixels
+                    written = list(
+                        previous
+                        if len(previous) == len(frame.images)
+                        else (None,) * len(frame.images)
+                    )
                     for index, image in enumerate(frame.images):
                         if (
                             self._stop.is_set()
@@ -1008,6 +1057,8 @@ class DeckManager:
                             or not self._screensaver_active.is_set()
                         ):
                             break
+                        if pixels is not None and written[index] == pixels[index]:
+                            continue
                         try:
                             native = PILHelper.to_native_key_format(deck, image)
                         except Exception:
@@ -1019,6 +1070,8 @@ class DeckManager:
                             break
                         try:
                             deck.set_key_image(index, native)
+                            if pixels is not None:
+                                written[index] = pixels[index]
                         except TransportError as error:
                             self._request_reconnect(
                                 deck,
@@ -1033,16 +1086,30 @@ class DeckManager:
                                 exc_info=True,
                             )
                             break
+                    self._screensaver_physical_pixels = tuple(written)
         if (
-            not self._stop.is_set()
+            virtual_visible
+            and self._virtual_screensaver_visible.is_set()
+            and pixels is not None
+            and not self._stop.is_set()
             and not self._screensaver_wakeup.is_set()
             and self._screensaver_active.is_set()
         ):
-            self.bus.emit(
-                "ui.screensaver_frame",
-                deck_id=self.deck_id,
-                images=tuple(_to_png_bytes(image) for image in frame.images),
+            previous = self._screensaver_virtual_pixels
+            changed = tuple(
+                raw
+                if len(previous) != len(pixels) or previous[index] != raw
+                else None
+                for index, raw in enumerate(pixels)
             )
+            if any(raw is not None for raw in changed):
+                self._screensaver_virtual_pixels = pixels
+                self.bus.emit(
+                    "ui.screensaver_frame",
+                    deck_id=self.deck_id,
+                    images=changed,
+                    size=frame.images[0].size if frame.images else (0, 0),
+                )
 
     def _restore_brightness(self) -> None:
         self._screensaver_brightness = None
@@ -1059,9 +1126,3 @@ class DeckManager:
                     )
                 except Exception:
                     log.warning("Could not restore deck brightness", exc_info=True)
-
-
-def _to_png_bytes(image: Image.Image) -> bytes:
-    buffer = BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()

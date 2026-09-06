@@ -17,6 +17,23 @@ from .startup_animation import title_layout
 
 GRID_COLUMNS = 5
 FRAME_DELAY = 0.14
+# A full-deck frame is considerably more work than a configured key: it is
+# rendered, split and encoded for every display. Slow ambient effects gain
+# nothing from the same cadence as Hyperspace, so give each style the lowest
+# rate that still reads as fluid on the physical key displays.
+FRAME_DELAYS = {
+    "neon_pipes": 0.18,
+    "digital_rain": 0.18,
+    "aurora_flow": 0.20,
+    "orbital_core": 0.20,
+    "circuit_pulse": 0.18,
+    "ember_field": 0.18,
+    "hyperspace": 0.16,
+    "matrix_code": 0.18,
+    "hal_9000": 0.20,
+    "split_flap": 0.18,
+    "linuxstreamdeck": 0.20,
+}
 TITLE = "LinuxStreamDeck"
 
 # Breathing rates of the HAL 9000 eye, in cycles per second: about nine seconds
@@ -159,7 +176,11 @@ def screensaver_frame(
         1,
         min(intensity, round(intensity * brightness_factors[style])),
     )
-    return ScreenSaverFrame(images=images, brightness=brightness)
+    return ScreenSaverFrame(
+        images=images,
+        brightness=brightness,
+        delay=FRAME_DELAYS[style],
+    )
 
 
 def _split_canvas(

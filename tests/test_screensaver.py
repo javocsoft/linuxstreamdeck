@@ -18,10 +18,25 @@ from linuxstreamdeck.core.config import (
 )
 from linuxstreamdeck.core.events import EventBus
 from linuxstreamdeck.device.manager import DeckManager
-from linuxstreamdeck.device.screensaver import TITLE, screensaver_frame
+from linuxstreamdeck.device.screensaver import (
+    FRAME_DELAYS,
+    TITLE,
+    screensaver_frame,
+)
 
 
 class ScreenSaverFrameTests(unittest.TestCase):
+    def test_every_style_has_an_intentional_frame_cadence(self) -> None:
+        installed = {choice[0] for choice in SCREENSAVER_CHOICES}
+
+        self.assertEqual(set(FRAME_DELAYS), installed)
+        self.assertTrue(
+            all(0.16 <= delay <= 0.20 for delay in FRAME_DELAYS.values())
+        )
+        self.assertGreater(
+            FRAME_DELAYS["aurora_flow"], FRAME_DELAYS["hyperspace"]
+        )
+
     def test_every_installed_style_fills_the_deck_and_animates(self) -> None:
         self.assertEqual(len(SCREENSAVER_CHOICES), 11)
 
@@ -783,6 +798,117 @@ class ScreenSaverRuntimeTests(unittest.TestCase):
         self.manager._screensaver_active.clear()
         self.manager._restore_brightness()
         self.assertEqual(deck.brightness[-1], self.manager.brightness)
+
+    def test_identical_physical_keys_are_not_encoded_or_written_again(
+        self,
+    ) -> None:
+        class FakeDeck:
+            def __init__(self) -> None:
+                self.images = []
+
+            def set_brightness(self, _value) -> None:
+                pass
+
+            def set_key_image(self, index, image) -> None:
+                self.images.append((index, image))
+
+        deck = FakeDeck()
+        converted = []
+        self.manager.deck = deck
+        self.manager._screensaver_active.set()
+        frame = screensaver_frame(
+            "linuxstreamdeck",
+            1.0,
+            2,
+            (8, 8),
+            41,
+            columns=2,
+        )
+
+        def convert(_deck, image):
+            converted.append(image)
+            return image.tobytes()
+
+        with patch(
+            "StreamDeck.ImageHelpers.PILHelper.to_native_key_format",
+            side_effect=convert,
+        ):
+            self.manager._show_screensaver_frame(frame)
+            self.manager._show_screensaver_frame(frame)
+
+        self.assertEqual(len(converted), 2)
+        self.assertEqual([index for index, _image in deck.images], [0, 1])
+        self.manager._screensaver_active.clear()
+
+    def test_hidden_virtual_deck_skips_frames_until_it_is_visible(self) -> None:
+        virtual_frames = []
+        self.bus.subscribe(
+            "ui.screensaver_frame",
+            lambda _topic, data: virtual_frames.append(data),
+        )
+        self.manager._screensaver_active.set()
+        frame = screensaver_frame(
+            "circuit_pulse",
+            1.0,
+            2,
+            (8, 8),
+            41,
+            columns=2,
+        )
+
+        self.manager.set_virtual_screensaver_visible(False)
+        self.manager._show_screensaver_frame(frame)
+        self.assertEqual(virtual_frames, [])
+
+        self.manager.set_virtual_screensaver_visible(True)
+        self.manager._show_screensaver_frame(frame)
+
+        self.assertEqual(len(virtual_frames), 1)
+        self.assertEqual(virtual_frames[0]["size"], (8, 8))
+        self.assertTrue(
+            all(
+                len(pixels) == 8 * 8 * 3
+                for pixels in virtual_frames[0]["images"]
+            )
+        )
+        self.manager._screensaver_active.clear()
+
+    def test_offline_hidden_workspace_has_no_screen_saver_output(self) -> None:
+        self.assertTrue(self.manager._screensaver_has_output())
+
+        self.manager.set_virtual_screensaver_visible(False)
+        self.assertFalse(self.manager._screensaver_has_output())
+
+        self.manager.deck = object()
+        self.assertTrue(self.manager._screensaver_has_output())
+
+    def test_virtual_rgb_frames_become_memory_textures_without_png(self) -> None:
+        from linuxstreamdeck.ui.window import MainWindow
+
+        class Picture:
+            paintable = None
+
+            def set_paintable(self, paintable) -> None:
+                self.paintable = paintable
+
+        pictures = [Picture(), Picture()]
+        window = SimpleNamespace(
+            _selected_event=lambda _data: True,
+            _key_pictures=pictures,
+        )
+
+        MainWindow._on_screensaver_frame(
+            window,
+            "ui.screensaver_frame",
+            {
+                "size": (8, 8),
+                "images": (bytes(8 * 8 * 3), None),
+            },
+        )
+
+        self.assertEqual(pictures[0].paintable.get_width(), 8)
+        self.assertEqual(pictures[0].paintable.get_height(), 8)
+        self.assertIsNone(pictures[1].paintable)
 
     def test_a_hid_failure_stops_frames_and_requests_one_reconnect(self) -> None:
         class FailedDeck:

@@ -100,7 +100,10 @@ Never trust a documentation claim without checking its source. Verify at least:
 - **Stream Deck display:** `linuxstreamdeck/device/screensaver.py`,
   `device/exit_display.py`, `device/manager.py`, `app.py`,
   `ui/screensaver_settings.py` and `ui/window.py`, including installed saver
-  styles, persisted/imported settings, virtual/physical preview, explicit
+  styles, their per-style frame delays, persisted/imported settings,
+  virtual/physical preview, changed-key physical writes, raw-RGB
+  `Gdk.MemoryTexture` virtual frames limited to the selected visible workspace,
+  zero rendering for an offline hidden workspace, explicit
   physical/virtual activity entry points without a global legacy GTK hook,
   OBS recording/streaming suppression with fresh post-session idle timing and
   manual preview preserved, the dedicated immutable `obs.outputs` snapshots and

@@ -286,6 +286,10 @@ class MainWindow(Adw.ApplicationWindow):
         self._refresh_page_dropdown()
         self._refresh_breadcrumb()
         self.connect("close-request", self._on_close_request)
+        self.connect("notify::visible", self._sync_virtual_screensaver)
+        self.connect("map", self._sync_virtual_screensaver)
+        self.connect("unmap", self._sync_virtual_screensaver)
+        self.connect("realize", self._watch_toplevel_state)
 
     # ---------- construction ----------
 
@@ -788,11 +792,44 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_screensaver_frame(self, _topic: str, data: dict) -> None:
         if not self._selected_event(data):
             return
-        for index, png in enumerate(data.get("images", ())):
+        try:
+            width, height = (int(value) for value in data.get("size", ()))
+        except (TypeError, ValueError):
+            return
+        if width < 1 or height < 1:
+            return
+        for index, pixels in enumerate(data.get("images", ())):
             if index >= len(self._key_pictures):
                 break
-            texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
+            if pixels is None:
+                continue
+            if len(pixels) != width * height * 3:
+                continue
+            texture = Gdk.MemoryTexture.new(
+                width,
+                height,
+                Gdk.MemoryFormat.R8G8B8,
+                GLib.Bytes.new(pixels),
+                width * 3,
+            )
             self._key_pictures[index].set_paintable(texture)
+
+    def _watch_toplevel_state(self, *_args) -> None:
+        """Notice minimization, which does not always unmap a GTK window."""
+        surface = self.get_surface()
+        if surface is not None and hasattr(surface, "get_state"):
+            surface.connect("notify::state", self._sync_virtual_screensaver)
+        self._sync_virtual_screensaver()
+
+    def _sync_virtual_screensaver(self, *_args) -> None:
+        """Tell the app whether this virtual deck can currently be seen."""
+        visible = self.get_visible() and self.get_mapped()
+        surface = self.get_surface()
+        if visible and surface is not None and hasattr(surface, "get_state"):
+            visible = not bool(
+                surface.get_state() & Gdk.ToplevelState.MINIMIZED
+            )
+        self.app.set_virtual_screensaver_visible(visible)
 
     def _on_about(self, _button) -> None:
         AboutDialog().present(self)

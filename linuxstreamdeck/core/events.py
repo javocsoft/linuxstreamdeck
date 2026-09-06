@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 #   page.changed      index:int, name:str
 #   ui.key_image      index:int, png:bytes      — rendered image for the UI
 #   ui.game_hud       png:bytes                 — Plus LCD game HUD; empty hides
-#   ui.screensaver_frame images:tuple[bytes, ...]
+#   ui.screensaver_frame size:(w,h), images:tuple[bytes|None, ...]  — RGB keys
 #   status            text:str                  — messages for the status bar
 #   notification      id, title, body            — quiet desktop notification
 

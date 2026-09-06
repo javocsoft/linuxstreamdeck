@@ -188,6 +188,16 @@ Read `AGENTS.md` sections 5-6 for the rationale.
    if its captured generation is still current; each live event advances its own
    generation, and teardown advances both after joining the event worker so an
    in-flight prime cannot overwrite the disconnect reset.
+   Keep every installed style in `FRAME_DELAYS` with its intentional cadence.
+   Physical output must compare raw RGB pixels and skip native conversion and
+   USB writes for unchanged keys. Virtual output must send only changed raw RGB
+   keys to `Gdk.MemoryTexture`, never restore per-frame PNG compression, and must
+   be enabled for only the selected workspace while the window is visible,
+   mapped and not minimized. Hidden connected decks keep their physical saver;
+   an offline hidden workspace must wait without rendering until it has physical
+   or visible virtual output. Visibility, connection and saver transitions must
+   invalidate the appropriate caches so the next destination receives a full
+   frame.
    `DeckManager.stop()` must wake and join the saver thread before joining the
    monitor and applying the clean-exit display.
 21. **Built-in game ownership.** A live game must consume physical press and

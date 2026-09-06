@@ -385,7 +385,7 @@ linuxstreamdeck/
 | `profile.changed` | `deck_id, name, description, …` | Active profile changed. |
 | `ui.key_image` | `deck_id, index:int, png:bytes` | A key was rendered; UI paints it when that deck is selected. |
 | `ui.game_hud` | `deck_id, png:bytes` | Stream Deck + LCD game HUD for the selected virtual deck; empty bytes hide it. |
-| `ui.screensaver_frame` | `deck_id, images:tuple[bytes, ...]` | One animated full-deck frame for the selected virtual deck. |
+| `ui.screensaver_frame` | `deck_id, images:tuple[bytes \| None, ...], size:(width, height)` | Changed raw RGB key frames for the selected visible virtual deck; `None` preserves an unchanged key. |
 | `preflight.report` | `deck_id, checks:tuple` | A pre-flight run finished; the selected deck's window shows the detail. |
 | `status` | `text:str` | Transient status-bar message. |
 
@@ -584,12 +584,14 @@ The available ID/display-name pairs are `neon_pipes` / **Neon Pipes**,
 `matrix_code` / **Matrix Code**, `hal_9000` / **HAL 9000**,
 `split_flap` / **Split-Flap Board** and
 `linuxstreamdeck` / **LinuxStreamDeck**. An unknown
-persisted ID falls back to Neon Pipes. Adding a style means three edits that must
+persisted ID falls back to Neon Pipes. Adding a style means four edits that must
 stay together: the tuple in `SCREENSAVER_CHOICES`, the renderer in the
-`renderers` table and its entry in `brightness_factors` — a style present in the
-first but missing from either table raises a `KeyError` on the frame that
-selects it. Nothing else enumerates them: the settings dialog builds its list
-from `SCREENSAVER_CHOICES`.
+`renderers` table, its entry in `brightness_factors` and its intentional cadence
+in `FRAME_DELAYS` — a style present in the first but missing from any of those
+tables raises a `KeyError` on the frame that selects it. The settings dialog
+builds its list from `SCREENSAVER_CHOICES`; the other tables are render-time
+contracts and the tests require `FRAME_DELAYS` to cover exactly the installed
+IDs.
 
 **Ember Field** is procedural on purpose. The obvious way to do fire is the
 Doom algorithm, where each frame is derived from the previous one, and **that
@@ -707,18 +709,32 @@ the complete deck, splits it into per-key RGB images and supplies a frame delay
 and brightness. Rendering is pure Pillow under the shared `RENDER_LOCK`; its
 title font must use `ImageFont.Layout.BASIC`. Every animated brightness is at
 least 1 and no greater than the configured screen-saver intensity. That intensity
-does not modify `Config.brightness`.
+does not modify `Config.brightness`. `FRAME_DELAYS` deliberately gives the slow
+ambient effects a 0.18-0.20 second cadence while Hyperspace keeps 0.16 seconds;
+do not collapse them back to one global refresh rate without measuring both CPU
+cost and motion on the physical displays.
 
 `DeckManager` owns a dedicated `deck-screensaver` thread and tracks monotonic
 idle time. Physical key handling and deliberate virtual-deck entry points call
 `record_activity()`; these include selecting or testing a key and opening the
 Stream Deck display controls. Do not infer activity from every window event or
 attach a broad `Gtk.EventControllerLegacy` hook. While the saver is active,
-normal controller/HID key renders are suppressed and frames are sent to both the
-physical deck and the virtual grid. A physical wake press and its matching
-release are consumed; a later press executes normally. Waking clears preview
-state, restores normal brightness, emits inactive `deck.screensaver`, and the
-controller refreshes configured key images.
+normal controller/HID key renders are suppressed. The physical deck receives
+only keys whose raw RGB pixels changed since the previous successful write, so
+a static key is neither converted to native format nor sent over USB again. The
+one selected virtual deck receives only changed raw RGB keys through
+`ui.screensaver_frame`; `MainWindow` wraps them directly in
+`Gdk.MemoryTexture`, with no PNG encode/decode round trip. `LinuxStreamDeckApp`
+routes that virtual work only while the window is visible, mapped and not
+minimized, and retargets it when the selected workspace changes. The physical
+animation remains active when the window is hidden. An offline workspace that is
+not the selected visible virtual deck has no output at all, so its saver thread
+waits instead of rendering frames that cannot be displayed. The appropriate
+physical or virtual pixel cache is cleared when visibility, connection or saver
+lifecycle requires a complete first frame. A physical wake press and its
+matching release are consumed; a later press executes normally. Waking clears
+preview state, restores normal brightness, emits inactive `deck.screensaver`,
+and the controller refreshes configured key images.
 
 `LinuxStreamDeckApp` subscribes to the dedicated `obs.outputs` topic and passes
 the event payload's `recording or streaming` value to
@@ -3717,6 +3733,14 @@ ignored and you will chase a ghost.
    generations: a prime response may apply only when its captured generation is
    still current, live events advance their own generation, and teardown
    advances both after the event-worker join to invalidate in-flight primes.
+   Keep every installed style's intentional `FRAME_DELAYS` cadence. Compare raw
+   RGB pixels so unchanged physical keys skip native conversion and USB writes;
+   publish only changed raw RGB keys to `Gdk.MemoryTexture` for the selected,
+   visible, non-minimized virtual workspace. Hiding the window must not stop a
+   connected physical animation, while an offline hidden workspace must wait
+   without rendering until it has an output. Invalidate the appropriate caches
+   on visibility, connection and saver transitions so the next destination gets
+   one complete frame.
    On shutdown, signal the saver wakeup, join its thread before the monitor
    thread, and apply the clean-exit display before HID closes.
 
