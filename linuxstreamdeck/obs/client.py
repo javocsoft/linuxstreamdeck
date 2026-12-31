@@ -23,6 +23,20 @@ log = logging.getLogger(__name__)
 
 RECONNECT_SECONDS = 3
 
+
+def _not_a_connection_error(record: logging.LogRecord) -> bool:
+    """Drop what obsws-python logs about a client that could not connect."""
+    return record.funcName != "__init__"
+
+
+# The library logs a full traceback for every refused connection and then raises
+# the same error. Retried every few seconds while OBS is closed, that filled the
+# system log with hundreds of megabytes. `_try_connect` reports the failure once
+# instead; errors from established connections still get through. The filter
+# goes on each logger because a parent's filters do not apply to its children.
+for _name in ("baseclient.ObsClient", "reqs.ReqClient", "events.EventClient"):
+    logging.getLogger(f"obsws_python.{_name}").addFilter(_not_a_connection_error)
+
 # How often the statistics sample may be refreshed. Anything faster costs three
 # serialized websocket requests for a number nobody can read changing that fast.
 STATS_INTERVAL = 1.0
@@ -151,6 +165,8 @@ class OBSClient:
         self._stream_generation = 0
         self._stop = threading.Event()
         self._monitor: threading.Thread | None = None
+        # Last connection failure reported, so a retry does not repeat it.
+        self._reported_failure: str | None = None
         # Statistics cache; see stats(). Its own lock, never the request lock:
         # holding that one while sampling would serialize the whole client
         # behind a refresh that is only a display value.
@@ -169,6 +185,7 @@ class OBSClient:
 
     def configure(self, host: str, port: int, password: str) -> None:
         self.host, self.port, self.password = host, port, password
+        self._reported_failure = None
 
     def start(self) -> None:
         """Start the monitor thread that connects and reconnects automatically."""
@@ -215,8 +232,15 @@ class OBSClient:
             events.callback.register(self._event_handlers())
         except Exception as e:
             self._disconnect_clients(req, events)
-            log.debug("OBS unavailable (%s): %s", type(e).__name__, e)
+            failure = f"{type(e).__name__}: {e}"
+            if failure != self._reported_failure:
+                self._reported_failure = failure
+                log.info(
+                    "OBS unavailable at %s:%s (%s); retrying every %s s",
+                    self.host, self.port, failure, RECONNECT_SECONDS,
+                )
             return
+        self._reported_failure = None
         with self._lock:
             if self._stop.is_set():
                 discard = True

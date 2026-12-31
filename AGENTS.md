@@ -3597,6 +3597,10 @@ ignored and you will chase a ghost.
    `send` at once, so it catches the overlap even if the timing shifts. It also
    pins that a raising `send` releases the lock instead of wedging every later
    request.
+   The connection retry must also stay quiet: `obsws_python` logs a traceback at
+   ERROR for every refused connection, so `obs/client.py` filters those records
+   and reports each distinct failure once until OBS connects or the settings
+   change. *Guarded by* `tests/test_obs_reconnect_log.py`.
 
 4. **Single-instance app.** It is a single-instance `Adw.Application`. Editing
    `.py` files does **not** affect an already-running process, and relaunching

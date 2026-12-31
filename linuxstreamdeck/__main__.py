@@ -62,7 +62,7 @@ def main() -> int:
         level=level, format=LOG_FORMAT
     )
     _add_file_logging(level)
-    # silence obsws reconnection noise
+    # hide obsws connection chatter; obs/client.py filters its retry errors
     logging.getLogger("obsws_python").setLevel(logging.WARNING)
 
     from .app import LinuxStreamDeckApp
